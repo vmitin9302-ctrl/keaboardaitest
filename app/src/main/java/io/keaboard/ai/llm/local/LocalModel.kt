@@ -44,16 +44,22 @@ object ModelCatalog {
 
     fun byId(id: String?): LocalModel = models.firstOrNull { it.id == id } ?: models.last()
 
-    /** Чат-шаблон Qwen: <|im_start|>роль ... <|im_end|>. Маркеры в тексте экранируются. */
-    fun buildChatPrompt(userText: String): String = buildString {
+    /** Чат-шаблон Qwen. Маркеры в тексте экранируются, системный промпт настраивается. */
+    fun buildChatPrompt(
+        userText: String,
+        systemPrompt: String = DEFAULT_SYSTEM_PROMPT,
+    ): String = buildString {
         append("<|im_start|>system\n")
-        append("Ты помощник в клавиатуре. Отвечай кратко, только нужным текстом, без пояснений.")
+        append(escapeSpecialTokens(systemPrompt.ifBlank { DEFAULT_SYSTEM_PROMPT }))
         append("<|im_end|>\n")
         append("<|im_start|>user\n")
         append(escapeSpecialTokens(userText))
         append("<|im_end|>\n")
         append("<|im_start|>assistant\n")
     }
+
+    const val DEFAULT_SYSTEM_PROMPT =
+        "Ты помощник в клавиатуре. Отвечай кратко, по делу и только нужным текстом, без пояснений."
 
     /**
      * Выделенный в чужом приложении текст может содержать служебные маркеры шаблона.

@@ -240,6 +240,70 @@ class SettingsActivity : Activity() {
         })
         root.addView(caption("Ключ шифруется ключом AndroidKeyStore; в код и логи не попадает."))
 
+        root.addView(section("Нейросеть: правила и промпты"))
+
+        fun providerChoice(
+            title: String,
+            currentLabel: String,
+            options: List<Pair<String, String>>,
+            onPick: (String) -> Unit,
+        ) {
+            val label = TextView(this)
+            label.textSize = 15f
+            label.setPadding(0, dp(8), 0, dp(4))
+            var current = currentLabel
+            fun render() {
+                label.text = getString(R.string.setting_choice, title, current)
+            }
+            render()
+            label.isClickable = true
+            label.setOnClickListener {
+                AlertDialog.Builder(this)
+                    .setTitle(title)
+                    .setItems(options.map { it.first }.toTypedArray()) { _, which ->
+                        current = options[which].first
+                        onPick(options[which].second)
+                        render()
+                    }
+                    .show()
+            }
+            root.addView(label)
+        }
+
+        val systemPromptField = input("System prompt", provider.systemPrompt)
+        systemPromptField.minLines = 2
+        root.addView(systemPromptField)
+        root.addView(button("Сохранить промпт") {
+            provider.systemPrompt = systemPromptField.text.toString()
+        })
+
+        listOf(
+            "Лаконичный" to "Отвечай максимально кратко, только по делу.",
+            "Деловой" to "Отвечай в деловом тоне, без сленга и эмодзи.",
+            "Дружелюбный" to "Отвечай дружелюбно и тепло, но без воды.",
+            "Без объяснений" to "Возвращай только результат, без пояснений и вступлений.",
+        ).forEach { (title, prompt) ->
+            root.addView(button(title) {
+                provider.systemPrompt = prompt
+                systemPromptField.setText(prompt)
+            })
+        }
+
+        providerChoice("Температура", provider.temperature.toString(), listOf("0.1" to "0.1", "0.3" to "0.3", "0.7" to "0.7", "1.0" to "1.0")) {
+            provider.temperature = it.toFloat()
+        }
+        providerChoice("Макс. токенов", provider.maxTokens.toString(), listOf("128" to "128", "256" to "256", "512" to "512", "1024" to "1024")) {
+            provider.maxTokens = it.toInt()
+        }
+        providerChoice("Контекст из поля", provider.contextChars.toString(), listOf("500" to "500", "1500" to "1500", "3000" to "3000")) {
+            provider.contextChars = it.toInt()
+        }
+
+        val replaceToggle = CheckBox(this)
+        replaceToggle.text = "«Свой промпт» заменяет исходный текст"
+        replaceToggle.isChecked = provider.customPromptReplace
+        replaceToggle.setOnCheckedChangeListener { _, checked -> provider.customPromptReplace = checked }
+        root.addView(replaceToggle)
         root.addView(section("Локальная модель (офлайн)"))
 
         val downloader = ModelDownloader(this)

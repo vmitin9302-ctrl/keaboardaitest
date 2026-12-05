@@ -37,6 +37,7 @@ object AssistantMode {
     const val CONTINUE = "continue"
     const val TRANSLATE = "translate"
     const val INSERT = "insert"
+    const val PROMPT = "prompt"
 }
 
 /**
@@ -69,6 +70,7 @@ class KeyboardView(
         fun onMoveCursor(delta: Int)
         fun onSwipeGesture(sequence: String)
         fun onStopVoiceInput()
+        fun onAssistantModeToggle()
     }
 
     var listener: Listener? = null
@@ -1206,7 +1208,7 @@ class KeyboardView(
         }
         popup.show()
     }
-    fun showAssistantPanel(preview: String) {
+    fun showAssistantPanel(preview: String, localMode: Boolean = false) {
         panelOpen = true
         body.removeAllViews()
         keyViews.clear()

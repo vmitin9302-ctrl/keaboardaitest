@@ -27,7 +27,13 @@ object LlamaBridge {
 
     external fun nativeLoad(path: String, threads: Int, contextSize: Int): Long
 
-    external fun nativeGenerate(handle: Long, prompt: String, maxTokens: Int, sink: TokenSink)
+    external fun nativeGenerate(
+        handle: Long,
+        prompt: String,
+        maxTokens: Int,
+        temperature: Float,
+        sink: TokenSink,
+    )
 
     external fun nativeCancel()
 

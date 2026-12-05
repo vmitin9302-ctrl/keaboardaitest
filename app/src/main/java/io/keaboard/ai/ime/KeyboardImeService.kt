@@ -81,7 +81,8 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
 
     override fun onCreate() {
         super.onCreate()
-        russian = settingsPrefs.getBoolean(PREF_LAST_RUSSIAN, true)
+        russian = settingsPrefs.getBoolean(PREF_REMEMBER_LANGUAGE, true) &&
+            settingsPrefs.getBoolean(PREF_LAST_RUSSIAN, true)
         clipboardStore = ClipboardStore(this)
         personal = PersonalModel(this)
         providerSettings = ProviderSettings(this)
@@ -331,7 +332,9 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
 
     override fun onLanguageChanged(russian: Boolean) {
         this.russian = russian
-        settingsPrefs.edit().putBoolean(PREF_LAST_RUSSIAN, russian).apply()
+        if (settingsPrefs.getBoolean(PREF_REMEMBER_LANGUAGE, true)) {
+            settingsPrefs.edit().putBoolean(PREF_LAST_RUSSIAN, russian).apply()
+        }
         loadDictionaries()
         updateSuggestions()
     }
@@ -371,7 +374,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         localEngine.cancel()
         assistantOpen = true
         assistantSource = null
-        keyboardView?.showAssistantPanel(sourceText().take(160))
+        keyboardView?.showAssistantPanel(sourceText().take(160), providerSettings.localEnabled)
     }
 
     override fun onAssistantRequest(mode: String) {
@@ -390,6 +393,8 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
                 "Переведи текст: если он на русском — на английский, иначе на русский. " +
                     "Верни только перевод, без пояснений."
 
+            AssistantMode.PROMPT -> ""
+
             else ->
                 "Перепиши текст короче и естественнее, сохрани язык и смысл. " +
                     "Верни только переписанный текст, без пояснений."
@@ -399,10 +404,15 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         localEngine.cancel()
         view.assistantClear()
         assistantSource = text
-        assistantReplace = mode != AssistantMode.CONTINUE
+        assistantReplace = when (mode) {
+            AssistantMode.CONTINUE -> false
+            AssistantMode.PROMPT -> providerSettings.customPromptReplace
+            else -> true
+        }
+        val userPrompt = if (instruction.isBlank()) text else "$instruction\n\n$text"
 
         if (providerSettings.localEnabled) {
-            generateLocally(view, instruction, text)
+            generateLocally(view, userPrompt, text)
             return
         }
 
@@ -411,8 +421,16 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
             return
         }
 
-        val body = ChatRequestBuilder(providerSettings.model)
-            .build(listOf(ChatMessage("user", "$instruction\n\n$text")))
+        val messages = ArrayList<ChatMessage>()
+        if (providerSettings.systemPrompt.isNotBlank()) {
+            messages.add(ChatMessage("system", providerSettings.systemPrompt))
+        }
+        messages.add(ChatMessage("user", userPrompt))
+        val body = ChatRequestBuilder(
+            providerSettings.model,
+            providerSettings.temperature.toDouble(),
+            providerSettings.maxTokens,
+        ).build(messages)
         val client = OpenAiCompatibleClient(providerSettings.baseUrl, providerSettings.apiKey)
         llmClient = client
         client.stream(
@@ -424,7 +442,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     }
 
     /** Офлайн-ветка: та же логика, но модель работает на устройстве. */
-    private fun generateLocally(view: KeyboardView, instruction: String, text: String) {
+    private fun generateLocally(view: KeyboardView, userPrompt: String, text: String) {
         val model = ModelCatalog.byId(providerSettings.localModelId)
         val ready = ModelDownloader(this).isDownloaded(model) || BundledModel.isReady(this, model)
 
@@ -436,7 +454,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
             view.assistantFailed("Готовим встроенную модель…")
             BundledModel.prepare(this, model) { ok ->
                 if (ok) {
-                    generateLocally(view, instruction, text)
+                    generateLocally(view, userPrompt, text)
                 } else {
                     view.assistantFailed("Не удалось подготовить встроенную модель")
                 }
@@ -450,8 +468,9 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         }
         localEngine.generate(
             model = model,
-            prompt = ModelCatalog.buildChatPrompt("$instruction\n\n$text"),
-            maxTokens = LOCAL_MAX_TOKENS,
+            prompt = ModelCatalog.buildChatPrompt(userPrompt, providerSettings.systemPrompt),
+            maxTokens = providerSettings.maxTokens,
+            temperature = providerSettings.temperature,
             onToken = { token -> view.assistantAppend(token) },
             onDone = { view.assistantDone() },
             onError = { message -> view.assistantFailed(message) },
@@ -477,6 +496,11 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         onAssistantClose()
         keyboardView?.rebuild()
         updateSuggestions()
+    }
+
+    override fun onAssistantModeToggle() {
+        providerSettings.localEnabled = !providerSettings.localEnabled
+        keyboardView?.showAssistantPanel(sourceText().take(160), providerSettings.localEnabled)
     }
 
     override fun onAssistantClose() {
@@ -695,7 +719,6 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
 
     private companion object {
         const val SUGGESTION_LIMIT = 3
-        const val LOCAL_MAX_TOKENS = 160
         const val MAX_SOURCE_CHARS = 1500
         const val SWIPE_ALTERNATIVES = 3
         const val UNDO_WINDOW_MS = 4000L
@@ -704,6 +727,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         const val PREF_DOUBLE_SPACE = "double_space_period"
         const val PREF_CLIPBOARD_ENABLED = "clipboard_enabled"
         const val PREF_LAST_RUSSIAN = "last_russian"
+        const val PREF_REMEMBER_LANGUAGE = "remember_language"
         const val LEGACY_SENSITIVE_KEY = "android.content.extra.IS_SENSITIVE"
     }
 }

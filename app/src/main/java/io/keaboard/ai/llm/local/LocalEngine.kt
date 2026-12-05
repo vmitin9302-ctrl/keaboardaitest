@@ -34,6 +34,7 @@ class LocalEngine(context: Context) {
         model: LocalModel,
         prompt: String,
         maxTokens: Int,
+        temperature: Float,
         onToken: (String) -> Unit,
         onDone: (String) -> Unit,
         onError: (String) -> Unit,
@@ -56,6 +57,7 @@ class LocalEngine(context: Context) {
                     current,
                     prompt,
                     maxTokens,
+                    temperature,
                     object : TokenSink {
                         override fun emit(token: String) {
                             if (generation.get() != request) return

@@ -61,6 +61,10 @@ class ProviderSettings(context: Context) {
         get() = prefs.getInt(KEY_CONTEXT_CHARS, 1500).coerceIn(300, 4000)
         set(value) = prefs.edit().putInt(KEY_CONTEXT_CHARS, value.coerceIn(300, 4000)).apply()
 
+    var customPromptReplace: Boolean
+        get() = prefs.getBoolean(KEY_CUSTOM_REPLACE, true)
+        set(value) = prefs.edit().putBoolean(KEY_CUSTOM_REPLACE, value).apply()
+
     /** Отвечать локальной моделью вместо облака. */
     var localEnabled: Boolean
         get() = prefs.getBoolean(KEY_LOCAL_ENABLED, false)
@@ -81,6 +85,7 @@ class ProviderSettings(context: Context) {
         private const val KEY_TEMPERATURE = "temperature"
         private const val KEY_MAX_TOKENS = "max_tokens"
         private const val KEY_CONTEXT_CHARS = "context_chars"
+        private const val KEY_CUSTOM_REPLACE = "custom_prompt_replace"
         private const val KEY_MODEL = "model"
         private const val KEY_LOCAL_ENABLED = "local_enabled"
         private const val KEY_LOCAL_MODEL = "local_model"

@@ -193,7 +193,7 @@ Java_io_keaboard_ai_llm_local_LlamaBridge_nativeCancel(JNIEnv *, jobject) {
 
 extern "C" JNIEXPORT void JNICALL
 Java_io_keaboard_ai_llm_local_LlamaBridge_nativeGenerate(
-        JNIEnv * env, jobject, jlong handle, jstring jprompt, jint max_tokens, jobject sink) {
+        JNIEnv * env, jobject, jlong handle, jstring jprompt, jint max_tokens, jfloat temperature, jobject sink) {
     auto * session = reinterpret_cast<Session *>(handle);
     if (session == nullptr || session->model == nullptr) return;
     if (sink == nullptr) return;
@@ -250,7 +250,8 @@ Java_io_keaboard_ai_llm_local_LlamaBridge_nativeGenerate(
     llama_sampler * sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
     llama_sampler_chain_add(sampler, llama_sampler_init_top_k(40));
     llama_sampler_chain_add(sampler, llama_sampler_init_top_p(0.95f, 1));
-    llama_sampler_chain_add(sampler, llama_sampler_init_temp(0.7f));
+    const float safe_temperature = std::clamp(static_cast<float>(temperature), 0.05f, 1.5f);
+    llama_sampler_chain_add(sampler, llama_sampler_init_temp(safe_temperature));
     llama_sampler_chain_add(sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
 
     llama_batch_ext * batch = llama_batch_ext_init(ctx);
