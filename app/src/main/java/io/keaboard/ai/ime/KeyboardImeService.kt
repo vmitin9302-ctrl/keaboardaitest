@@ -13,6 +13,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.view.View
+import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import io.keaboard.ai.clipboard.ClipboardStore
@@ -20,6 +21,7 @@ import io.keaboard.ai.engine.Dictionaries
 import io.keaboard.ai.engine.Lexicon
 import io.keaboard.ai.engine.PersonalModel
 import io.keaboard.ai.engine.SpellCorrector
+import io.keaboard.ai.engine.SwipeMatcher
 import io.keaboard.ai.llm.ChatMessage
 import io.keaboard.ai.llm.ChatRequestBuilder
 import io.keaboard.ai.llm.OpenAiCompatibleClient
@@ -180,6 +182,24 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         updateSuggestions()
     }
 
+    // ------------------------------------------------------- свайп и курсор
+
+    override fun onSwipeGesture(sequence: String) {
+        val language = if (russian) Dictionaries.RU else Dictionaries.EN
+        val lexicon = lexicons[language] ?: return
+        val word = SwipeMatcher.bestMatch(sequence, lexicon) ?: return
+        currentInputConnection?.commitText("$word ", 1)
+        personal.recordWord(word)
+        updateSuggestions()
+    }
+
+    override fun onMoveCursor(delta: Int) {
+        val connection = currentInputConnection ?: return
+        val keyCode = if (delta > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
+        connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+        connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+    }
+
     override fun onOpenSettings() {
         val intent = Intent(this, SettingsActivity::class.java)
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -204,6 +224,10 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         val instruction = when (mode) {
             AssistantMode.CONTINUE ->
                 "Продолжи текст одной короткой фразой на том же языке. Верни только продолжение, без пояснений."
+
+            AssistantMode.TRANSLATE ->
+                "Переведи текст: если он на русском — на английский, иначе на русский. " +
+                    "Верни только перевод, без пояснений."
 
             else ->
                 "Перепиши текст короче и естественнее, сохрани язык и смысл. " +

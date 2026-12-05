@@ -22,6 +22,7 @@ import io.keaboard.ai.llm.ProviderSettings
 import io.keaboard.ai.llm.local.LlamaBridge
 import io.keaboard.ai.llm.local.ModelCatalog
 import io.keaboard.ai.llm.local.ModelDownloader
+import io.keaboard.ai.ui.Themes
 
 /**
  * Настройки этапа 1. Позже сюда приедут: темы, размеры, провайдеры LLM/API,
@@ -63,6 +64,30 @@ class SettingsActivity : Activity() {
             prefs.edit().putBoolean("number_row", checked).apply()
         }
         root.addView(numberRow)
+
+        root.addView(section("Тема"))
+
+        val themePrefs = getSharedPreferences("keaboard_settings", MODE_PRIVATE)
+        val themeStatus = caption("")
+        fun refreshThemeLabel() {
+            val preference = themePrefs.getString(Themes.PREF_THEME, Themes.AUTO)
+            themeStatus.text =
+                if (preference == null || preference == Themes.AUTO) "Сейчас: авто (по системе)"
+                else "Сейчас: ${Themes.byId(preference).title}"
+        }
+        root.addView(button("Авто (по системе)") {
+            themePrefs.edit().putString(Themes.PREF_THEME, Themes.AUTO).apply()
+            refreshThemeLabel()
+        })
+        Themes.all.forEach { theme ->
+            root.addView(button(theme.title) {
+                themePrefs.edit().putString(Themes.PREF_THEME, theme.id).apply()
+                refreshThemeLabel()
+            })
+        }
+        refreshThemeLabel()
+        root.addView(themeStatus)
+        root.addView(caption("Тема применится при следующем показе клавиатуры."))
 
         root.addView(section("Микрофон"))
 
@@ -171,7 +196,7 @@ class SettingsActivity : Activity() {
         }
 
         root.addView(section("Дальше"))
-        root.addView(caption("• локальная LLM (llama.cpp, GGUF)\n• внешние API: OpenRouter / OpenAI-совместимые\n• автокоррекция и свайп-ввод\n• темы, эмодзи, переводчик"))
+        root.addView(caption("• поиск GIF и стикеров\n• полноценная трассировка свайпа (сейчас — по пройденным клавишам)\n• вынос локальной модели в отдельный процесс"))
 
         val scroll = ScrollView(this)
         scroll.addView(root)
