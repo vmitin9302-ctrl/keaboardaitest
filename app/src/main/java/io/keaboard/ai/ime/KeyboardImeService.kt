@@ -204,6 +204,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        keyboardView?.clearEffects()
         keyboardRoot?.pauseLive()
         super.onFinishInputView(finishingInput)
         stopVoice()
@@ -212,6 +213,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onWindowHidden() {
+        keyboardView?.clearEffects()
         keyboardRoot?.pauseLive()
         super.onWindowHidden()
     }
@@ -555,6 +557,22 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     override fun onAssistantModeToggle() {
         providerSettings.localEnabled = !providerSettings.localEnabled
         keyboardView?.showAssistantPanel(sourceText().take(160), providerSettings.localEnabled, providerSettings.customPresetTitle)
+    }
+
+    override fun onAssistantRole(title: String, instruction: String) {
+        providerSettings.customPresetTitle = title
+        providerSettings.customPresetInstruction = instruction
+        val text = sourceText()
+        keyboardView?.showAssistantPanel(
+            text.take(160),
+            providerSettings.localEnabled,
+            title,
+        )
+        if (text.isBlank()) {
+            keyboardView?.assistantFailed("Роль «$title» выбрана — наберите текст")
+            return
+        }
+        onAssistantRequest(AssistantMode.CUSTOM)
     }
 
     override fun onAssistantClose() {

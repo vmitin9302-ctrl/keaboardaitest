@@ -33,6 +33,7 @@ import android.widget.TextView
 import io.keaboard.ai.R
 import io.keaboard.ai.clipboard.ClipboardStore
 import io.keaboard.ai.engine.PersonalModel
+import io.keaboard.ai.llm.AiRoles
 import io.keaboard.ai.llm.ChatMessage
 import io.keaboard.ai.llm.ChatRequestBuilder
 import io.keaboard.ai.llm.CloudProviders
@@ -171,7 +172,7 @@ class SettingsActivity : Activity() {
     }
 
     private fun buildAppearanceCard() {
-        card("Внешний вид") { c ->
+        card("Тема") { c ->
             val previewView = ThemePreviewView(this)
             preview = previewView
             row(c, previewView, heightDp = 158)
@@ -189,6 +190,11 @@ class SettingsActivity : Activity() {
             themeChoiceLabel = choice(c, "Тема", options, current) { id ->
                 themePrefs.edit().putString(Themes.PREF_THEME, id).apply()
                 previewView.refresh()
+            }
+            themeChoiceLabel?.apply {
+                setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_kb_palette, 0, 0, 0)
+                compoundDrawablePadding = dp(8)
+                compoundDrawableTintList = ColorStateList.valueOf(accentColor)
             }
 
             val style = prefs.getString(ThemeResolver.PREF_KEY_STYLE, "auto") ?: "auto"
@@ -230,6 +236,33 @@ class SettingsActivity : Activity() {
             }
 
             row(c, caption("Изменения применятся при следующем показе клавиатуры."))
+
+            row(
+                c,
+                switchRow(
+                    "Эффект свечения при нажатии и свайпе",
+                    prefs.getBoolean(ThemeResolver.PREF_KEY_EFFECTS, true),
+                ) { checked ->
+                    prefs.edit().putBoolean(ThemeResolver.PREF_KEY_EFFECTS, checked).apply()
+                },
+            )
+
+            val photoState = caption(customBackgroundStatus())
+            customBgStatus = photoState
+            row(c, photoState)
+            row(c, button("Выбрать своё фото / GIF") { pickCustomBackground() })
+            row(
+                c,
+                switchRow(
+                    "Тёмный текст на своём фото",
+                    prefs.getBoolean(ThemeResolver.PREF_CUSTOM_DARK_TEXT, false),
+                ) { checked ->
+                    prefs.edit().putBoolean(ThemeResolver.PREF_CUSTOM_DARK_TEXT, checked).apply()
+                    previewView.refresh()
+                },
+            )
+            row(c, button("Убрать своё фото") { removeCustomBackground() })
+            row(c, caption("Статичное фото сжимается в WebP 85 %, GIF/WebP-анимация копируется как есть."))
         }
     }
 
@@ -268,23 +301,6 @@ class SettingsActivity : Activity() {
                 prefs.edit().putInt(ThemeResolver.PREF_BG_DIM, value.toInt()).apply()
                 preview?.refresh()
             }
-
-            val state = caption(customBackgroundStatus())
-            customBgStatus = state
-            row(c, state)
-            row(c, button("Выбрать своё фото / GIF") { pickCustomBackground() })
-            row(
-                c,
-                switchRow(
-                    "Тёмные буквы на своём фото",
-                    prefs.getBoolean(ThemeResolver.PREF_CUSTOM_DARK_TEXT, false),
-                ) { checked ->
-                    prefs.edit().putBoolean(ThemeResolver.PREF_CUSTOM_DARK_TEXT, checked).apply()
-                    preview?.refresh()
-                },
-            )
-            row(c, button("Убрать своё фото") { removeCustomBackground() })
-            row(c, caption("Статичное фото сжимается в WebP 85 %, GIF/WebP-анимация копируется как есть."))
         }
     }
 
@@ -626,6 +642,27 @@ class SettingsActivity : Activity() {
                     .show()
             })
             row(c, promptStatus)
+
+            val roles = AiRoles.load(this)
+            row(c, button("Выбрать готовую роль (10 шаблонов)") {
+                if (roles.isEmpty()) {
+                    promptStatus.text = "Роли не найдены в assets/ai_roles.json"
+                    promptStatus.setTextColor(errorColor)
+                } else {
+                    AlertDialog.Builder(this)
+                        .setTitle("Готовая роль")
+                        .setItems(roles.map { it.title }.toTypedArray()) { _, which ->
+                            val role = roles[which]
+                            provider.customPresetTitle = role.title
+                            provider.customPresetInstruction = role.instruction
+                            customTitleField.setText(role.title)
+                            customInstructionField.setText(role.instruction)
+                            promptStatus.text = "Роль «${role.title}» сохранена"
+                            promptStatus.setTextColor(successColor)
+                        }
+                        .show()
+                }
+            })
         }
     }
 

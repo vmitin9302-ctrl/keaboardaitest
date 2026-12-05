@@ -29,6 +29,7 @@ import android.widget.TextView
 import io.keaboard.ai.R
 import io.keaboard.ai.clipboard.ClipEntry
 import io.keaboard.ai.clipboard.ClipboardStore
+import io.keaboard.ai.llm.AiRoles
 import kotlin.math.abs
 
 /** Действия панели помощника. */
@@ -73,6 +74,7 @@ class KeyboardView(
         fun onStopVoiceInput()
         fun onAssistantModeToggle()
         fun onAssistantStop()
+        fun onAssistantRole(title: String, instruction: String)
     }
 
     var listener: Listener? = null
@@ -87,6 +89,8 @@ class KeyboardView(
 
     private val prefs: SharedPreferences =
         context.getSharedPreferences("keaboard_settings", Context.MODE_PRIVATE)
+    private val effectsEnabled: Boolean = prefs.getBoolean(ThemeResolver.PREF_KEY_EFFECTS, true)
+    private val effects = KeaboardCanvasEffects(this, colors.accent, colors.trail)
     private val body = LinearLayout(ui)
     private val suggestionRow = LinearLayout(ui)
     private val handler = Handler(Looper.getMainLooper())
@@ -107,6 +111,9 @@ class KeyboardView(
     private val assistantOutput = StringBuilder()
     private var assistantOutputView: TextView? = null
     private var assistantStatusView: TextView? = null
+    private var assistantPreview = ""
+    private var assistantLocalMode = false
+    private var assistantCustomTitle = "Короче"
 
     private val keyViews = ArrayList<Pair<View, String>>()
     private val letterKeys = ArrayList<Pair<TextView, String>>()
@@ -189,9 +196,15 @@ class KeyboardView(
     override fun onDetachedFromWindow() {
         cancelPendingLongPress()
         stopDeleteRepeat()
+        effects.clear()
         panelOpen = false
         previewLabel = null
         super.onDetachedFromWindow()
+    }
+
+    /** Останавливает эффекты свечения при скрытии клавиатуры. */
+    fun clearEffects() {
+        effects.clear()
     }
 
     /** Закрывает открытую панель по системной кнопке «Назад». */
@@ -883,6 +896,10 @@ class KeyboardView(
                 originX = location[0].toFloat()
                 originY = location[1].toFloat()
                 swipeDownOnSpace = keyAt(event.rawX, event.rawY) == SPACE
+                if (effectsEnabled) {
+                    effects.beginSwipe(event.rawX - originX, event.rawY - originY)
+                    emitKeyEffect(event.rawX, event.rawY)
+                }
             }
 
             MotionEvent.ACTION_MOVE -> {
@@ -899,6 +916,10 @@ class KeyboardView(
                     }
                 }
             }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (!swipeActive) effects.endSwipe()
+            }
         }
         return false
     }
@@ -911,10 +932,12 @@ class KeyboardView(
             MotionEvent.ACTION_UP -> {
                 addSwipePoint(event)
                 finishSwipe()
+                effects.endSwipe()
             }
             MotionEvent.ACTION_CANCEL -> {
                 swipeActive = false
                 trailPath.reset()
+                effects.endSwipe()
                 invalidate()
             }
         }
@@ -925,6 +948,8 @@ class KeyboardView(
 
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
+
+        if (effectsEnabled) effects.draw(canvas)
 
         if (swipeActive && !trailPath.isEmpty) {
             trailPaint.strokeWidth = dp(4).toFloat()
@@ -951,6 +976,7 @@ class KeyboardView(
         val x = event.rawX - originX
         val y = event.rawY - originY
         if (trailPath.isEmpty) trailPath.moveTo(x, y) else trailPath.lineTo(x, y)
+        if (effectsEnabled) effects.swipeTo(x, y)
         invalidate()
 
         val label = keyAt(event.rawX, event.rawY) ?: return
@@ -959,6 +985,20 @@ class KeyboardView(
         if (!char.isLetter()) return
         if (swipeSequence.isNotEmpty() && swipeSequence.last() == char) return
         swipeSequence.append(char)
+    }
+
+    /** Свечение ровно по центру нажатой клавиши, в координатах KeyboardView. */
+    private fun emitKeyEffect(rawX: Float, rawY: Float) {
+        val label = keyAt(rawX, rawY) ?: return
+        val key = keyViews.firstOrNull { it.second == label }?.first ?: return
+        val keyLocation = IntArray(2)
+        key.getLocationOnScreen(keyLocation)
+        val myLocation = IntArray(2)
+        getLocationOnScreen(myLocation)
+        val centerX = keyLocation[0] - myLocation[0] + key.width / 2f
+        val centerY = keyLocation[1] - myLocation[1] + key.height / 2f
+        val radius = maxOf(key.width, key.height) * 0.55f
+        effects.keyDown(centerX, centerY, radius)
     }
 
     private fun finishSwipe() {
@@ -1191,6 +1231,26 @@ class KeyboardView(
         }
         row.addView(text, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
 
+        val pin = clipboardIcon(
+            if (entry.pinned) R.drawable.ic_kb_unpin else R.drawable.ic_kb_pin,
+            if (entry.pinned) "Открепить" else "Закрепить",
+        ) {
+            if (entry.pinned) {
+                clipboardStore?.unpin(entry.text)
+            } else {
+                clipboardStore?.pin(entry.text)
+                showHint("Сохранено в долгий буфер")
+            }
+            showClipboardPanel()
+        }
+        row.addView(pin, LayoutParams(dp(32), dp(32)))
+
+        val trash = clipboardIcon(R.drawable.ic_kb_trash, "Удалить") {
+            clipboardStore?.remove(entry.text)
+            showClipboardPanel()
+        }
+        row.addView(trash, LayoutParams(dp(32), dp(32)))
+
         val more = TextView(ui)
         more.text = "⋮"
         more.gravity = Gravity.CENTER
@@ -1199,8 +1259,21 @@ class KeyboardView(
         more.isClickable = true
         more.contentDescription = "Действия с записью"
         more.setOnClickListener { showClipboardMenu(more, entry) }
-        row.addView(more, LayoutParams(dp(40), dp(40)))
+        row.addView(more, LayoutParams(dp(36), dp(40)))
         return row
+    }
+
+    private fun clipboardIcon(icon: Int, description: String, onClick: () -> Unit): ImageView {
+        val view = ImageView(ui)
+        view.setImageResource(icon)
+        view.imageTintList = ColorStateList.valueOf(colors.text)
+        view.scaleType = ImageView.ScaleType.CENTER_INSIDE
+        view.setPadding(dp(7), dp(7), dp(7), dp(7))
+        view.contentDescription = description
+        view.isClickable = true
+        view.isFocusable = false
+        view.setOnClickListener { onClick() }
+        return view
     }
 
     private fun showClipboardMenu(anchor: View, entry: ClipEntry) {
@@ -1213,6 +1286,10 @@ class KeyboardView(
             popup.menu.add(0, 2, 0, "Вставить и оставить")
             popup.menu.add(0, 3, 0, "Удалить")
         }
+        popup.menu.findItem(1)?.setIcon(
+            if (entry.pinned) R.drawable.ic_kb_unpin else R.drawable.ic_kb_pin,
+        )
+        popup.menu.findItem(if (entry.pinned) 2 else 3)?.setIcon(R.drawable.ic_kb_trash)
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 1 -> if (entry.pinned) {
@@ -1237,6 +1314,9 @@ class KeyboardView(
     }
     fun showAssistantPanel(preview: String, localMode: Boolean = false, customPresetTitle: String = "Короче") {
         panelOpen = true
+        assistantPreview = preview
+        assistantLocalMode = localMode
+        assistantCustomTitle = customPresetTitle
         body.removeAllViews()
         keyViews.clear()
         letterKeys.clear()
@@ -1259,9 +1339,15 @@ class KeyboardView(
         modeChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
         header.addView(modeChip, LayoutParams(LayoutParams.WRAP_CONTENT, dp(28)))
 
-        val stopChip = textChip("Стоп") { listener?.onAssistantStop() }
-        stopChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-        header.addView(stopChip, LayoutParams(LayoutParams.WRAP_CONTENT, dp(28)))
+        val rolesChip = textChip("Роли") { showAssistantRoles() }
+        rolesChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        header.addView(rolesChip, LayoutParams(LayoutParams.WRAP_CONTENT, dp(28)))
+
+        val stopChip = iconChip(R.drawable.ic_kb_stop, "Остановить генерацию") {
+            listener?.onAssistantStop()
+        }
+        stopChip.setPadding(dp(6), dp(6), dp(6), dp(6))
+        header.addView(stopChip, LayoutParams(dp(30), dp(28)))
 
         val closeChip = textChip("Готово") {
             listener?.onAssistantClose()
@@ -1317,6 +1403,89 @@ class KeyboardView(
         )
     }
 
+    /** 10 ролей — прямо в body панели помощника, без AlertDialog. */
+    private fun showAssistantRoles() {
+        panelOpen = true
+        body.removeAllViews()
+        keyViews.clear()
+        letterKeys.clear()
+
+        val header = LinearLayout(ui)
+        header.orientation = HORIZONTAL
+        header.gravity = Gravity.CENTER_VERTICAL
+        header.setPadding(dp(8), 0, dp(4), 0)
+
+        val titleView = TextView(ui)
+        titleView.text = "✨ Роли"
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        titleView.setTextColor(colors.text)
+        header.addView(titleView, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+
+        val back = textChip("Назад") {
+            showAssistantPanel(assistantPreview, assistantLocalMode, assistantCustomTitle)
+        }
+        back.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        header.addView(back, LayoutParams(LayoutParams.WRAP_CONTENT, dp(28)))
+
+        val close = textChip("Готово") {
+            listener?.onAssistantClose()
+            rebuild()
+            showHint(null)
+        }
+        close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        header.addView(close, LayoutParams(LayoutParams.WRAP_CONTENT, dp(28)))
+        body.addView(header, LayoutParams(LayoutParams.MATCH_PARENT, dp(34)))
+
+        val scroll = ScrollView(ui)
+        val list = LinearLayout(ui)
+        list.orientation = VERTICAL
+        list.setPadding(dp(6), dp(4), dp(6), dp(4))
+        scroll.addView(list)
+        body.addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, dp(220)))
+
+        val roles = AiRoles.load(context)
+        if (roles.isEmpty()) {
+            val empty = TextView(ui)
+            empty.text = "Роли не найдены в assets/ai_roles.json"
+            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            empty.setTextColor(colors.text)
+            empty.setPadding(dp(10), dp(10), dp(10), dp(10))
+            list.addView(empty)
+            return
+        }
+
+        roles.forEach { role ->
+            val item = LinearLayout(ui)
+            item.orientation = VERTICAL
+            item.background = keyBackground(colors.key)
+            item.isClickable = true
+            item.contentDescription = "Роль ${role.title}"
+            item.setPadding(dp(12), dp(8), dp(12), dp(8))
+
+            val roleTitle = TextView(ui)
+            roleTitle.text = role.title
+            roleTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            roleTitle.typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            roleTitle.setTextColor(colors.text)
+            item.addView(roleTitle)
+
+            val roleHint = TextView(ui)
+            roleHint.text = role.instruction
+            roleHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            roleHint.setTextColor(withAlpha(colors.text, 165))
+            roleHint.maxLines = 2
+            roleHint.ellipsize = TextUtils.TruncateAt.END
+            item.addView(roleHint)
+
+            item.setOnClickListener {
+                listener?.onAssistantRole(role.title, role.instruction)
+            }
+            val params = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+            params.setMargins(0, dp(3), 0, dp(3))
+            list.addView(item, params)
+        }
+    }
+
     private fun addActionRow(actions: List<Pair<String, String>>) {
         val row = LinearLayout(ui)
         row.orientation = HORIZONTAL
@@ -1327,6 +1496,8 @@ class KeyboardView(
         actions.forEach { (label, mode) ->
             val accent = mode == AssistantMode.INSERT
             val key = makeTextKey(label, special = !accent, accent = accent, sizeSp = 12.5f)
+            key.isSingleLine = true
+            key.ellipsize = TextUtils.TruncateAt.END
             val keyParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
             keyParams.setMargins(dp(2), 0, dp(2), 0)
             key.layoutParams = keyParams
@@ -1335,6 +1506,12 @@ class KeyboardView(
                     listener?.onAssistantInsert()
                 } else {
                     listener?.onAssistantRequest(mode)
+                }
+            }
+            if (mode == AssistantMode.CUSTOM) {
+                key.setOnLongClickListener {
+                    showAssistantRoles()
+                    true
                 }
             }
             row.addView(key)

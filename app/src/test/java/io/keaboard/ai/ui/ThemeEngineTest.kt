@@ -56,8 +56,12 @@ class ThemeEngineTest {
             Themes.liquidAmber,
             Themes.sakuraSilk,
             Themes.arcticFrost,
+            Themes.brushedTitanium,
+            Themes.carbonKevlar,
+            Themes.midnightSakura,
+            Themes.emeraldVelvet,
         )
-        assertEquals(6, premium.size)
+        assertEquals(10, premium.size)
         premium.forEach { theme ->
             assertTrue("${theme.id}: нет фона", theme.bgResId != 0)
             assertNotNull("${theme.id}: нет палитры", theme.palette)
@@ -83,6 +87,25 @@ class ThemeEngineTest {
         assertEquals(0xFFEDAE69.toInt(), Themes.liquidAmber.palette!!.accentColor)
         assertEquals(0xFF352731.toInt(), Themes.sakuraSilk.palette!!.textColor)
         assertEquals(0xFF193347.toInt(), Themes.arcticFrost.palette!!.textColor)
+
+        assertEquals(0xFF202A34.toInt(), Themes.brushedTitanium.palette!!.textColor)
+        assertEquals(KeyStyle.THREE_D, Themes.brushedTitanium.keyStyle)
+        assertEquals(0xFFDBBC78.toInt(), Themes.carbonKevlar.palette!!.accentColor)
+        assertEquals(KeyStyle.THREE_D, Themes.carbonKevlar.keyStyle)
+        assertEquals(0xFFE7A8BC.toInt(), Themes.midnightSakura.palette!!.accentColor)
+        assertEquals(LiveEffect.PARTICLES, Themes.midnightSakura.liveEffect)
+        assertEquals(0xFFA7DBC5.toInt(), Themes.emeraldVelvet.palette!!.accentColor)
+        assertEquals(KeyStyle.GLASS, Themes.emeraldVelvet.keyStyle)
+    }
+
+    @Test
+    fun keyStyleAndLiveEffectHaveExpectedValues() {
+        assertEquals(4, KeyStyle.values().size)
+        assertEquals(4, LiveEffect.values().size)
+        assertEquals(KeyStyle.THREE_D, Themes.light.keyStyle)
+        assertEquals(KeyStyle.NEON, Themes.cyberGlass.keyStyle)
+        assertEquals(LiveEffect.AURORA, Themes.auroraNight.liveEffect)
+        assertEquals(LiveEffect.NEON_PULSE, Themes.cyberGlass.liveEffect)
     }
 
     @Test

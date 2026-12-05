@@ -195,7 +195,91 @@ object Themes {
         ),
     )
 
-    /** Все встроенные темы: 4 простые + 6 фото-тем. */
+    val brushedTitanium = KeyTheme(
+        id = "brushed_titanium",
+        title = "Brushed Titanium",
+        styleRes = R.style.Theme_Keaboard_Light,
+        dark = false,
+        bgResId = R.drawable.bg_brushed_titanium,
+        keyStyle = KeyStyle.THREE_D,
+        overlayDimAlpha = 0f,
+        liveEffect = LiveEffect.NONE,
+        palette = ColorPalette(
+            backgroundColor = 0xFFF4F7FA.toInt(),
+            keyColor = 0xB6F9FCFF.toInt(),
+            specialKeyColor = 0xC2BAC4CF.toInt(),
+            keyStrokeColor = 0x58707B87.toInt(),
+            textColor = 0xFF202A34.toInt(),
+            accentColor = 0xFF2D536E.toInt(),
+            onAccentColor = 0xFFFFFFFF.toInt(),
+            trailColor = 0xFF285C80.toInt(),
+        ),
+    )
+
+    val carbonKevlar = KeyTheme(
+        id = "carbon_kevlar",
+        title = "Carbon Kevlar",
+        styleRes = R.style.Theme_Keaboard_Dark,
+        dark = true,
+        bgResId = R.drawable.bg_carbon_kevlar,
+        keyStyle = KeyStyle.THREE_D,
+        overlayDimAlpha = 0.25f,
+        liveEffect = LiveEffect.NONE,
+        palette = ColorPalette(
+            backgroundColor = 0xFF101211.toInt(),
+            keyColor = 0x8C363A3C.toInt(),
+            specialKeyColor = 0xA0484E43.toInt(),
+            keyStrokeColor = 0x5E879187.toInt(),
+            textColor = 0xFFF2F4EC.toInt(),
+            accentColor = 0xFFDBBC78.toInt(),
+            onAccentColor = 0xFF221B0F.toInt(),
+            trailColor = 0xFF80CAA3.toInt(),
+        ),
+    )
+
+    val midnightSakura = KeyTheme(
+        id = "midnight_sakura",
+        title = "Midnight Sakura",
+        styleRes = R.style.Theme_Keaboard_Dark,
+        dark = true,
+        bgResId = R.drawable.bg_midnight_sakura,
+        keyStyle = KeyStyle.GLASS,
+        overlayDimAlpha = 0.25f,
+        liveEffect = LiveEffect.PARTICLES,
+        palette = ColorPalette(
+            backgroundColor = 0xFF160B12.toInt(),
+            keyColor = 0x704D3047.toInt(),
+            specialKeyColor = 0x905D3651.toInt(),
+            keyStrokeColor = 0x60B77D9A.toInt(),
+            textColor = 0xFFFFF0F5.toInt(),
+            accentColor = 0xFFE7A8BC.toInt(),
+            onAccentColor = 0xFF321322.toInt(),
+            trailColor = 0xFFF0A9BF.toInt(),
+        ),
+    )
+
+    val emeraldVelvet = KeyTheme(
+        id = "emerald_velvet",
+        title = "Emerald Velvet",
+        styleRes = R.style.Theme_Keaboard_Dark,
+        dark = true,
+        bgResId = R.drawable.bg_emerald_velvet,
+        keyStyle = KeyStyle.GLASS,
+        overlayDimAlpha = 0.25f,
+        liveEffect = LiveEffect.NONE,
+        palette = ColorPalette(
+            backgroundColor = 0xFF08110D.toInt(),
+            keyColor = 0x70415B51.toInt(),
+            specialKeyColor = 0x88516A60.toInt(),
+            keyStrokeColor = 0x66A8C6BA.toInt(),
+            textColor = 0xFFEFF9F5.toInt(),
+            accentColor = 0xFFA7DBC5.toInt(),
+            onAccentColor = 0xFF102B22.toInt(),
+            trailColor = 0xFFA6E5CB.toInt(),
+        ),
+    )
+
+    /** Все встроенные темы: 4 простые + 10 фото-тем. */
     val all: List<KeyTheme> = listOf(
         light,
         dark,
@@ -207,6 +291,10 @@ object Themes {
         liquidAmber,
         sakuraSilk,
         arcticFrost,
+        brushedTitanium,
+        carbonKevlar,
+        midnightSakura,
+        emeraldVelvet,
     )
 
     fun byId(id: String?): KeyTheme = all.firstOrNull { it.id == id } ?: light
@@ -222,6 +310,7 @@ object ThemeResolver {
     const val PREF_KEY_STYLE = "key_style_override"
     const val PREF_KEY_RADIUS = "key_radius_dp"
     const val PREF_KEY_OPACITY = "key_opacity_pct"
+    const val PREF_KEY_EFFECTS = "key_effects"
     const val PREF_BG_DIM = "bg_dim_pct"
     const val PREF_LIVE_EFFECT = "live_effect_override"
     const val PREF_CUSTOM_BG = "custom_bg_path"
@@ -350,6 +439,7 @@ object ThemeResolver {
             p.getString(PREF_KEY_STYLE, "auto"),
             p.getInt(PREF_KEY_RADIUS, 8),
             p.getInt(PREF_KEY_OPACITY, -1),
+            p.getBoolean(PREF_KEY_EFFECTS, true),
             p.getInt(PREF_BG_DIM, -1),
             p.getString(PREF_LIVE_EFFECT, "auto"),
             p.getBoolean(PREF_CUSTOM_DARK_TEXT, false),

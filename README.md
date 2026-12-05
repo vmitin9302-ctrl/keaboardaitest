@@ -95,9 +95,10 @@ Android-клавиатура (IME) в духе Яндекс.Клавиатуры
 
 **Этап 8 — премиальные темы и свои обои**
 
-- 6 фото-тем: Obsidian Gold, Aurora Night, Cyber Glass, Liquid Amber, Sakura Silk,
-  Arctic Frost; фоны лежат в `res/drawable-nodpi` как WebP 1080×720 (q85), поэтому
-  система не апскейлит их в памяти;
+- 10 фото-тем: Obsidian Gold, Aurora Night, Cyber Glass, Liquid Amber, Sakura Silk,
+  Arctic Frost, Brushed Titanium, Carbon Kevlar, Midnight Sakura, Emerald Velvet;
+  фоны лежат в `res/drawable-nodpi` как WebP 1080×720 (q85), поэтому система
+  не апскейлит их в памяти;
 - 4 стиля клавиш (Стекло / Неон / 3D / Плоский), скругление 4/8/14 dp и прозрачность
   50–100 %; фоны клавиш генерируются в `KeyDrawableFactory` (StateListDrawable:
   обычное и нажатое состояние), без XML-дров;
@@ -108,7 +109,15 @@ Android-клавиатура (IME) в духе Яндекс.Клавиатуры
   с даунскейлом до 1080 px, анимация копируется как есть и играется через
   `ImageDecoder` + `AnimatedImageDrawable` (API 28+);
 - мини-превью внешнего вида в настройках и выбор цвета букв для своего фото;
-- 10 новых юнит-тестов на разрешение тем и цветовую арифметику (всего 80).
+- новая иконка лаунчера: растровые WebP для всех плотностей, круглая версия и
+  адаптивный foreground 432×432 в `drawable-nodpi`;
+- 5 векторных иконок: pin/unpin/trash в буфере обмена, stop в панели помощника,
+  palette в настройках темы;
+- `KeaboardCanvasEffects`: свечение нажатия и искры свайпа, переключатель
+  `key_effects` в настройках;
+- 10 AI-ролей из `assets/ai_roles.json`: выбор в настройках и встроенный список
+  прямо в панели помощника (без AlertDialog);
+- 5 новых юнит-тестов на KeyStyle и загрузку 10 ролей (всего 85).
 
 ## Требования
 
@@ -195,6 +204,7 @@ app/src/main/java/io/keaboard/ai/
   ui/LiveBackgroundView.kt       Canvas-эффекты (сияние, неон, частицы) на ValueAnimator
   ui/KeyDrawableFactory.kt       StateListDrawable клавиш под стиль/радиус/прозрачность
   ui/ThemePreviewView.kt         мини-превью внешнего вида в настройках
+  ui/KeaboardCanvasEffects.kt    свечение нажатия и искры свайпа на Canvas
   ui/ColorMath.kt                чистая цветовая арифметика (тестируется на JVM)
   ui/KeyboardLayouts.kt          раскладки RU/EN/SYM/цифры
   ui/Theme.kt                    палитры, стили клавиш, живые эффекты и фото-темы
@@ -210,6 +220,7 @@ app/src/main/java/io/keaboard/ai/
   llm/LlmClient.kt               HTTP-клиент стриминга (HttpURLConnection)
   llm/ProviderSettings.kt        base URL, модель, ключ, локальный режим, промпты, n_ctx
   llm/CloudProviders.kt          пресеты OpenRouter / OpenAI / Groq / DeepSeek / Ollama
+  llm/AiRoles.kt                 10 ролей помощника из assets/ai_roles.json
   llm/local/LlamaBridge.kt       JNI: загрузка модели, генерация, отмена
   llm/local/LocalEngine.kt       инференс на своём потоке, кэш загруженной модели
   llm/local/ModelCatalog.kt      каталог GGUF-моделей и чат-промпт
@@ -219,7 +230,11 @@ app/src/main/java/io/keaboard/ai/
   settings/SettingsActivity.kt   настройки
   settings/AboutActivity.kt      версия и лицензии
 app/src/main/assets/dict/        словари ru.txt, en.txt + NOTICE
-app/src/main/res/drawable-nodpi/ фоны 6 премиум-тем (WebP 1080×720)
+app/src/main/assets/ai_roles.json 10 готовых AI-ролей
+app/src/main/res/drawable-nodpi/ 10 фонов премиум-тем (WebP 1080×720) + иконка
+app/src/main/res/mipmap-*/       растровые иконки лаунчера (WebP, все плотности)
+app/src/main/res/mipmap-anydpi-v26/ адаптивная иконка и круглая версия
+app/src/main/res/drawable/       ic_kb_pin/unpin/trash/stop/palette
 app/src/test/java/.../engine/    юнит-тесты движка
 ```
 
@@ -238,7 +253,7 @@ app/src/test/java/.../engine/    юнит-тесты движка
 1. **Машинные проверки** (минуты, без телефона):
 
 ```powershell
-.\gradlew.bat testDebugUnitTest    # 80 тестов
+.\gradlew.bat testDebugUnitTest    # 85 тестов
 .\gradlew.bat lintDebug            # информационные предупреждения, ошибок нет
 .\gradlew.bat assembleRelease      # R8 + подпись
 ```
@@ -276,7 +291,7 @@ app/src/test/java/.../engine/    юнит-тесты движка
 ## Проверка на другой машине
 
 ```powershell
-.\gradlew.bat testDebugUnitTest    # 80 тестов движка, LLM-слоя, свайпа и тем
+.\gradlew.bat testDebugUnitTest    # 85 тестов движка, LLM-слоя, свайпа и тем
 .\gradlew.bat assembleDebug        # сборка APK
 .\gradlew.bat lintDebug            # статический анализ
 ```

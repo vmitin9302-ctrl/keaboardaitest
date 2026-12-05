@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
+import kotlin.math.roundToInt
 
 /**
  * Генерирует фон клавиши под выбранный стиль. Никаких XML-drawable не нужно:
@@ -58,7 +59,7 @@ object KeyDrawableFactory {
             }
 
             KeyStyle.NEON -> {
-                val outer = rounded(bright, stroke, 1.2f * density, radius)
+                val outer = rounded(bright, stroke, 1.25f * density, radius)
                 val inner = rounded(
                     ColorMath.withAlpha(stroke, 40),
                     null,
@@ -74,8 +75,8 @@ object KeyDrawableFactory {
                 val shadow = rounded(ColorMath.darken(fill, 55), null, 0f, radius)
                 val top = rounded(bright, stroke, 1f * density, radius)
                 LayerDrawable(arrayOf(shadow, top)).apply {
-                    // Нижняя полоска тени: верхний слой чуть короче.
-                    setLayerInset(1, 0, 0, 0, ((if (pressed) 1f else 2f) * density).toInt())
+                    // Нижняя полоска тени 1.5 dp; в нажатом состоянии она тоньше.
+                    setLayerInset(1, 0, 0, 0, ((if (pressed) 0.8f else 1.5f) * density).roundToInt())
                 }
             }
         }
@@ -86,6 +87,8 @@ object KeyDrawableFactory {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = radius.coerceAtLeast(0f)
             setColor(fill)
-            if (stroke != null && strokeWidth > 0f) setStroke(strokeWidth.toInt().coerceAtLeast(1), stroke)
+            if (stroke != null && strokeWidth > 0f) {
+                setStroke(strokeWidth.roundToInt().coerceAtLeast(1), stroke)
+            }
         }
 }
