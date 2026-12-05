@@ -35,4 +35,7 @@ dependencies {
     // Каркас milestone 1 без внешних зависимостей: только framework API.
     // Room, OkHttp, AndroidX Security подключаются в следующих этапах.
     testImplementation("junit:junit:4.13.2")
+    // org.json есть в Android, но не в JVM-тестах: подключаем эталонную реализацию,
+    // чтобы SseParser.delta проверялся тем же кодом разбора.
+    testImplementation("org.json:json:20240303")
 }

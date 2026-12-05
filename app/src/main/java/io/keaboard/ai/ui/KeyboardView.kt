@@ -18,6 +18,13 @@ import android.widget.TextView
 import io.keaboard.ai.R
 import io.keaboard.ai.clipboard.ClipboardStore
 
+/** Режимы кнопок панели помощника. */
+object AssistantMode {
+    const val REWRITE = "rewrite"
+    const val CONTINUE = "continue"
+    const val INSERT = "insert"
+}
+
 /**
  * Вся клавиатура строится программно: так проще держать один источник правды
  * по раскладкам и не тянуть XML-иерархию на каждое нажатие.
@@ -35,10 +42,18 @@ class KeyboardView(context: Context) : LinearLayout(context) {
         fun onOpenSettings()
         fun onSuggestionPicked(word: String)
         fun onLanguageChanged(russian: Boolean)
+        fun onOpenAssistant()
+        fun onAssistantRequest(mode: String)
+        fun onAssistantInsert()
+        fun onAssistantClose()
     }
 
     var listener: Listener? = null
     var clipboardStore: ClipboardStore? = null
+
+    private val assistantOutput = StringBuilder()
+    private var assistantOutputView: TextView? = null
+    private var assistantStatusView: TextView? = null
 
     private val prefs: SharedPreferences =
         context.getSharedPreferences("keaboard_settings", Context.MODE_PRIVATE)
@@ -134,6 +149,10 @@ class KeyboardView(context: Context) : LinearLayout(context) {
         val clipboardKey = makeChip("📋")
         clipboardKey.setOnClickListener { showClipboardPanel() }
         bar.addView(clipboardKey, LayoutParams(dp(40), dp(30)))
+
+        val assistantKey = makeChip("✨")
+        assistantKey.setOnClickListener { listener?.onOpenAssistant() }
+        bar.addView(assistantKey, LayoutParams(dp(40), dp(30)))
 
         suggestionRow.orientation = HORIZONTAL
         suggestionRow.gravity = Gravity.CENTER_VERTICAL
@@ -434,6 +453,111 @@ class KeyboardView(context: Context) : LinearLayout(context) {
             list.addView(row)
         }
     }
+
+    // ------------------------------------------------------------- помощник LLM
+
+    fun showAssistantPanel(preview: String) {
+        body.removeAllViews()
+        assistantOutput.setLength(0)
+
+        val header = LinearLayout(context)
+        header.orientation = HORIZONTAL
+        header.gravity = Gravity.CENTER_VERTICAL
+        header.setPadding(dp(8), 0, dp(8), 0)
+
+        val titleView = TextView(context)
+        titleView.text = "✨ Помощник"
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        header.addView(titleView, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+
+        val close = makeChip("Готово")
+        close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        close.setOnClickListener {
+            listener?.onAssistantClose()
+            rebuild()
+            showHint(null)
+        }
+        header.addView(close, LayoutParams(LayoutParams.WRAP_CONTENT, dp(28)))
+        body.addView(header, LayoutParams(LayoutParams.MATCH_PARENT, dp(34)))
+
+        val previewView = TextView(context)
+        previewView.text = if (preview.isBlank()) "Нет текста под курсором" else preview
+        previewView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        previewView.setTextColor(context.getColor(R.color.kb_text))
+        previewView.alpha = 0.6f
+        previewView.isSingleLine = true
+        previewView.ellipsize = TextUtils.TruncateAt.END
+        previewView.setPadding(dp(10), 0, dp(10), dp(2))
+        body.addView(previewView, LayoutParams(LayoutParams.MATCH_PARENT, dp(22)))
+
+        val scroll = ScrollView(context)
+        val outputView = TextView(context)
+        outputView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        outputView.setPadding(dp(10), dp(6), dp(10), dp(6))
+        val outputBackground = GradientDrawable()
+        outputBackground.cornerRadius = dp(8).toFloat()
+        outputBackground.setColor(context.getColor(R.color.kb_key))
+        outputView.background = outputBackground
+        scroll.addView(outputView)
+        body.addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, dp(132)))
+        assistantOutputView = outputView
+
+        val statusView = TextView(context)
+        statusView.text = "Выберите действие"
+        statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        statusView.alpha = 0.7f
+        statusView.setPadding(dp(10), dp(2), dp(10), dp(2))
+        body.addView(statusView, LayoutParams(LayoutParams.MATCH_PARENT, dp(20)))
+        assistantStatusView = statusView
+
+        val actions = LinearLayout(context)
+        actions.orientation = HORIZONTAL
+        val actionsParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(KEY_HEIGHT_DP))
+        actionsParams.topMargin = dp(4)
+        body.addView(actions, actionsParams)
+
+        listOf(
+            "Переписать" to AssistantMode.REWRITE,
+            "Продолжить" to AssistantMode.CONTINUE,
+            "Вставить" to AssistantMode.INSERT,
+        )
+            .forEachIndexed { index, (label, mode) ->
+                val key = makeKey(
+                    KeySpec(label, special = mode == AssistantMode.INSERT, accent = mode == AssistantMode.INSERT),
+                )
+                val params = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
+                params.setMargins(dp(2), 0, dp(2), 0)
+                key.layoutParams = params
+                key.setOnClickListener {
+                    when (mode) {
+                        AssistantMode.INSERT -> listener?.onAssistantInsert()
+                        else -> listener?.onAssistantRequest(mode)
+                    }
+                }
+                actions.addView(key)
+            }
+    }
+
+    fun assistantClear() {
+        assistantOutput.setLength(0)
+        assistantOutputView?.text = ""
+        assistantStatusView?.text = "Генерация…"
+    }
+
+    fun assistantAppend(delta: String) {
+        assistantOutput.append(delta)
+        assistantOutputView?.text = assistantOutput.toString()
+    }
+
+    fun assistantDone() {
+        assistantStatusView?.text = "Готово. «Вставить» — в текст, «Переписать» — заново"
+    }
+
+    fun assistantFailed(message: String) {
+        assistantStatusView?.text = message
+    }
+
+    fun assistantText(): String = assistantOutput.toString()
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 

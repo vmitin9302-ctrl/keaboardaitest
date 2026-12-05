@@ -20,7 +20,12 @@ import io.keaboard.ai.engine.Dictionaries
 import io.keaboard.ai.engine.Lexicon
 import io.keaboard.ai.engine.PersonalModel
 import io.keaboard.ai.engine.SpellCorrector
+import io.keaboard.ai.llm.ChatMessage
+import io.keaboard.ai.llm.ChatRequestBuilder
+import io.keaboard.ai.llm.OpenAiCompatibleClient
+import io.keaboard.ai.llm.ProviderSettings
 import io.keaboard.ai.settings.SettingsActivity
+import io.keaboard.ai.ui.AssistantMode
 import io.keaboard.ai.ui.KeyboardView
 
 /**
@@ -35,6 +40,8 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     private var keyboardView: KeyboardView? = null
     private lateinit var clipboardStore: ClipboardStore
     private lateinit var personal: PersonalModel
+    private lateinit var providerSettings: ProviderSettings
+    private var llmClient: OpenAiCompatibleClient? = null
 
     private val lexicons = HashMap<String, Lexicon>()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -47,6 +54,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         super.onCreate()
         clipboardStore = ClipboardStore(this)
         personal = PersonalModel(this)
+        providerSettings = ProviderSettings(this)
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.addPrimaryClipChangedListener { captureClipboard() }
         loadDictionaries()
@@ -108,10 +116,12 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     override fun onFinishInput() {
         super.onFinishInput()
         stopVoice()
+        onAssistantClose()
     }
 
     override fun onDestroy() {
         stopVoice()
+        onAssistantClose()
         super.onDestroy()
     }
 
@@ -169,6 +179,70 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         val intent = Intent(this, SettingsActivity::class.java)
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         startActivity(intent)
+    }
+
+    // ------------------------------------------------------------------ помощник
+
+    override fun onOpenAssistant() {
+        llmClient?.cancel()
+        keyboardView?.showAssistantPanel(sourceText().take(160))
+    }
+
+    override fun onAssistantRequest(mode: String) {
+        val view = keyboardView ?: return
+        val text = sourceText()
+        if (text.isBlank()) {
+            view.assistantFailed("Нет текста: наберите или выделите его")
+            return
+        }
+        if (!providerSettings.isConfigured()) {
+            view.assistantFailed("Ключ API не задан — откройте Настройки")
+            return
+        }
+        llmClient?.cancel()
+        view.assistantClear()
+
+        val prompt = when (mode) {
+            AssistantMode.CONTINUE ->
+                "Продолжи текст одной короткой фразой на том же языке. " +
+                    "Верни только продолжение, без пояснений.\n\n$text"
+
+            else ->
+                "Перепиши текст короче и естественнее, сохрани язык и смысл. " +
+                    "Верни только переписанный текст, без пояснений.\n\n$text"
+        }
+
+        val body = ChatRequestBuilder(providerSettings.model)
+            .build(listOf(ChatMessage("user", prompt)))
+        val client = OpenAiCompatibleClient(providerSettings.baseUrl, providerSettings.apiKey)
+        llmClient = client
+        client.stream(
+            requestBody = body,
+            onDelta = { delta -> view.assistantAppend(delta) },
+            onDone = { view.assistantDone() },
+            onError = { message -> view.assistantFailed(message) },
+        )
+    }
+
+    override fun onAssistantInsert() {
+        val text = keyboardView?.assistantText()?.trim().orEmpty()
+        if (text.isEmpty()) return
+        currentInputConnection?.commitText(text, 1)
+        keyboardView?.rebuild()
+        updateSuggestions()
+    }
+
+    override fun onAssistantClose() {
+        llmClient?.cancel()
+        llmClient = null
+    }
+
+    /** Выделенный текст, иначе — всё, что набрано до курсора (до 200 символов). */
+    private fun sourceText(): String {
+        val connection = currentInputConnection ?: return ""
+        val selected = connection.getSelectedText(0)?.toString()
+        if (!selected.isNullOrBlank()) return selected.trim()
+        return connection.getTextBeforeCursor(200, 0)?.toString().orEmpty().trim()
     }
 
     // -------------------------------------------------------------- подсказки

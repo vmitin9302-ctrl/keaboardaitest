@@ -7,15 +7,18 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.provider.Settings
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import io.keaboard.ai.clipboard.ClipboardStore
+import io.keaboard.ai.llm.ProviderSettings
 
 /**
  * Настройки этапа 1. Позже сюда приедут: темы, размеры, провайдеры LLM/API,
@@ -78,6 +81,38 @@ class SettingsActivity : Activity() {
             clipStatus.text = "Записей в истории: 0"
         })
 
+        root.addView(section("Провайдер LLM"))
+
+        val provider = ProviderSettings(this)
+        val baseUrlField = input("Base URL", provider.baseUrl)
+        root.addView(baseUrlField)
+        val modelField = input("Модель", provider.model)
+        root.addView(modelField)
+        val keyField = input("API-ключ", "", password = true)
+        keyField.hint =
+            if (provider.hasApiKey()) "ключ сохранён — введите новый, чтобы заменить"
+            else "sk-or-…"
+        root.addView(keyField)
+
+        val providerStatus = caption(
+            if (provider.isConfigured()) "Статус: настроено, ключ в Keystore"
+            else "Статус: ключ не задан",
+        )
+        root.addView(providerStatus)
+        root.addView(button("Сохранить провайдера") {
+            provider.baseUrl = baseUrlField.text.toString()
+            provider.model = modelField.text.toString()
+            val newKey = keyField.text.toString()
+            if (newKey.isNotBlank()) {
+                provider.apiKey = newKey
+                keyField.setText("")
+            }
+            providerStatus.text =
+                if (provider.isConfigured()) "Статус: настроено, ключ в Keystore"
+                else "Статус: ключ не задан"
+        })
+        root.addView(caption("Ключ шифруется ключом AndroidKeyStore; в код и логи не попадает."))
+
         root.addView(section("Дальше"))
         root.addView(caption("• локальная LLM (llama.cpp, GGUF)\n• внешние API: OpenRouter / OpenAI-совместимые\n• автокоррекция и свайп-ввод\n• темы, эмодзи, переводчик"))
 
@@ -124,6 +159,17 @@ class SettingsActivity : Activity() {
         view.text = text
         view.textSize = 13f
         view.setPadding(0, dp(4), 0, dp(4))
+        return view
+    }
+
+    private fun input(hint: String, value: String, password: Boolean = false): EditText {
+        val view = EditText(this)
+        view.hint = hint
+        view.setText(value)
+        view.textSize = 14f
+        if (password) {
+            view.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
         return view
     }
 

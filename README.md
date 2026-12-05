@@ -33,7 +33,20 @@ Android-клавиатура (IME) в духе Яндекс.Клавиатуры
 - 20 юнит-тестов на движок (расстояние, словарь, корректор).
 
 Чего пока нет: свайп-ввода, эмодзи/стикеров, тем, переводчика, локальной LLM,
-внешних API, composing text. План — в [docs/ROADMAP.md](docs/ROADMAP.md).
+`composing text`. План — в [docs/ROADMAP.md](docs/ROADMAP.md).
+
+**Этап 3 — внешние API**
+
+- кнопка ✨ в верхней панели открывает панель помощника: «Переписать» и «Продолжить»
+  (отправляется выделенный текст или всё до курсора, до 200 символов);
+- стриминг ответа: слова появляются по мере генерации, «Вставить» вставляет результат в поле;
+- провайдер настраивается в приложении: base URL, модель, API-ключ;
+- ключ шифруется AES-256/GCM ключом из AndroidKeyStore (`SecretStore`),
+  в SharedPreferences лежит только шифртекст;
+- работает любой OpenAI-совместимый эндпоинт (OpenRouter, свои шлюзы, OpenAI);
+  по умолчанию — OpenRouter и модель `deepseek/deepseek-v4.1-flash`;
+- формат запроса и SSE-разбор проверены живым запросом к OpenRouter;
+- 30 юнит-тестов (добавились сборка запроса и разбор чанков).
 
 ## Требования
 
@@ -61,6 +74,19 @@ adb install -r app\build\outputs\apk\debug\app-debug.apk
 3. Для голоса: «Разрешить микрофон».
 4. Опционально: включить «Цифровой ряд над буквами».
 
+## Настройка провайдера LLM
+
+«Keaboard AI» → раздел «Провайдер LLM»:
+
+| Поле | Значение по умолчанию |
+|---|---|
+| Base URL | `https://openrouter.ai/api/v1` |
+| Модель | `deepseek/deepseek-v4.1-flash` |
+| API-ключ | пусто, вводится один раз |
+
+Ключ хранится зашифрованным в Keystore, в интерфейсе после сохранения показывается
+только подсказка «ключ сохранён». Чтобы заменить — ввести новый и сохранить.
+
 ## Структура
 
 ```
@@ -73,6 +99,11 @@ app/src/main/java/io/keaboard/ai/
   engine/SpellCorrector.kt       подсказки и автокоррекция
   engine/PersonalModel.kt        выученные слова и биграммы
   engine/Dictionaries.kt         загрузка словарей из assets
+  llm/ChatRequest.kt             сборка JSON-запроса (без зависимостей)
+  llm/SseParser.kt               разбор стрима: data-строки, delta, ошибки
+  llm/LlmClient.kt               HTTP-клиент стриминга (HttpURLConnection)
+  llm/ProviderSettings.kt        base URL, модель, ключ
+  security/SecretStore.kt        AES-256/GCM поверх AndroidKeyStore
   clipboard/ClipboardStore.kt    история копирований
   settings/SettingsActivity.kt   настройки
 app/src/main/assets/dict/        словари ru.txt, en.txt + NOTICE
@@ -90,7 +121,7 @@ app/src/test/java/.../engine/    юнит-тесты движка
 ## Проверка на другой машине
 
 ```powershell
-.\gradlew.bat testDebugUnitTest    # 20 тестов движка
+.\gradlew.bat testDebugUnitTest    # 30 тестов движка и LLM-слоя
 .\gradlew.bat assembleDebug        # сборка APK
 .\gradlew.bat lintDebug            # статический анализ
 ```
