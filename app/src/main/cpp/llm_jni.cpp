@@ -221,13 +221,18 @@ Java_io_keaboard_ai_llm_local_LlamaBridge_nativeGenerate(
         return;
     }
 
-    const int requested = std::max(static_cast<int>(max_tokens), 1);
+    int requested = std::max(static_cast<int>(max_tokens), 1);
     const int max_context = std::min(
         session->n_ctx > 0 ? session->n_ctx : kMaxContext,
         kMaxContext);
 
     int budget = max_context - requested - 16;
-    if (budget < 32) budget = 32;
+    if (budget < 32) {
+        // n_ctx = 1024 и max_tokens = 1024: урезаем генерацию, иначе KV-кэш
+        // переполнится на последних токенах и llama_decode вернёт ошибку.
+        budget = 32;
+        requested = std::max(1, max_context - budget - 16);
+    }
     if (n_prompt > budget) {
         // Слишком длинный промпт: оставляем хвост, иначе KV-кэш съест память процесса.
         tokens.erase(tokens.begin(), tokens.end() - budget);

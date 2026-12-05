@@ -3,6 +3,8 @@ package io.keaboard.ai.llm.local
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import io.keaboard.ai.llm.ProviderSettings
+import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -26,7 +28,19 @@ class LocalEngine(context: Context) {
     private var handle: Long = 0
 
     @Volatile
-    private var loadedModelId: String? = null
+    private var loadedPath: String? = null
+
+    @Volatile
+    private var loadedContextSize: Int = 0
+
+    @Volatile
+    private var loadedThreads: Int = 0
+
+    @Volatile
+    private var loadedFileSize: Long = 0
+
+    @Volatile
+    private var loadedFileModified: Long = 0
 
     fun isAvailable(): Boolean = LlamaBridge.isAvailable()
 
@@ -102,10 +116,28 @@ class LocalEngine(context: Context) {
     }
 
     private fun ensureLoaded(model: LocalModel) {
-        if (handle != 0L && loadedModelId == model.id) return
+        val settings = ProviderSettings(appContext)
+        val contextSize = settings.localContextSize
+        val threads = resolveThreads(settings.localThreads)
+        val file = if (model.id == ProviderSettings.CUSTOM_MODEL_ID) {
+            settings.customModelPath?.let { File(it) }
+        } else {
+            ModelDownloader(appContext).modelFile(model)
+        }
+        if (file == null) return
+
+        if (handle != 0L &&
+            loadedPath == file.absolutePath &&
+            loadedContextSize == contextSize &&
+            loadedThreads == threads &&
+            loadedFileSize == file.length() &&
+            loadedFileModified == file.lastModified()
+        ) {
+            return
+        }
+        // Параметры загрузки (n_ctx, потоки, путь) или сам файл изменились — выгружаем.
         releaseNow()
 
-        val file = ModelDownloader(appContext).modelFile(model)
         if (!file.isFile && BundledModel.isBundled(appContext, model)) {
             // Первый запуск встроенной сборки: один раз копируем модель из assets.
             BundledModel.prepare(appContext, model) { }
@@ -113,24 +145,36 @@ class LocalEngine(context: Context) {
         }
         if (!file.isFile) return
 
-        val threads = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4)
-        handle = LlamaBridge.nativeLoad(file.absolutePath, threads, CONTEXT_SIZE)
-        loadedModelId = if (handle != 0L) model.id else null
+        handle = LlamaBridge.nativeLoad(file.absolutePath, threads, contextSize)
+        if (handle != 0L) {
+            loadedPath = file.absolutePath
+            loadedContextSize = contextSize
+            loadedThreads = threads
+            loadedFileSize = file.length()
+            loadedFileModified = file.lastModified()
+        }
     }
 
     private fun releaseNow() {
         if (handle != 0L) {
             LlamaBridge.nativeUnload(handle)
             handle = 0
-            loadedModelId = null
         }
+        loadedPath = null
+        loadedContextSize = 0
+        loadedThreads = 0
+        loadedFileSize = 0
+        loadedFileModified = 0
     }
+
+    private fun resolveThreads(preference: Int): Int =
+        if (preference > 0) {
+            preference.coerceIn(1, 8)
+        } else {
+            (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4)
+        }
 
     private fun post(action: () -> Unit) {
         mainHandler.post(action)
-    }
-
-    private companion object {
-        const val CONTEXT_SIZE = 2048
     }
 }

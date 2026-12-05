@@ -78,6 +78,21 @@ Android-клавиатура (IME) в духе Яндекс.Клавиатуры
   MIT для llama.cpp, Apache-2.0 для Qwen);
 - `lintVitalRelease` проходит без замечаний.
 
+**Этап 7 — настройки и свои модели**
+
+- редактируемые инструкции кнопок помощника: «Переписать», «Продолжить», «Перевести»,
+  название и инструкция своего пресета; сохранение и сброс к стандартным;
+- пресеты облачных сервисов (OpenRouter, OpenAI, Groq, DeepSeek, Ollama) подставляют
+  base URL и модель;
+- кнопка «Проверить подключение»: короткий тестовый запрос через тот же стриминг-клиент,
+  что и помощник, с отменой при закрытии настроек;
+- локальные параметры: n_ctx (1024 / 2048 / 4096) и число потоков CPU (авто / 2 / 4 / 6);
+- импорт своего `.gguf` через системный выбор файла: проверка заголовка GGUF, копирование
+  через `.part` во внутреннюю папку и запуск как отдельная модель;
+- экран настроек — карточки со скруглением 12 dp, разделителями и `Switch`;
+  цвета подстраиваются под светлую и тёмную системную тему;
+- 5 новых юнит-тестов на пресеты провайдеров (всего 70).
+
 ## Требования
 
 - JDK 17;
@@ -171,7 +186,8 @@ app/src/main/java/io/keaboard/ai/
   llm/ChatRequest.kt             сборка JSON-запроса (без зависимостей)
   llm/SseParser.kt               разбор стрима: data-строки, delta, ошибки
   llm/LlmClient.kt               HTTP-клиент стриминга (HttpURLConnection)
-  llm/ProviderSettings.kt        base URL, модель, ключ, локальный режим
+  llm/ProviderSettings.kt        base URL, модель, ключ, локальный режим, промпты, n_ctx
+  llm/CloudProviders.kt          пресеты OpenRouter / OpenAI / Groq / DeepSeek / Ollama
   llm/local/LlamaBridge.kt       JNI: загрузка модели, генерация, отмена
   llm/local/LocalEngine.kt       инференс на своём потоке, кэш загруженной модели
   llm/local/ModelCatalog.kt      каталог GGUF-моделей и чат-промпт
@@ -199,8 +215,8 @@ app/src/test/java/.../engine/    юнит-тесты движка
 1. **Машинные проверки** (минуты, без телефона):
 
 ```powershell
-.\gradlew.bat testDebugUnitTest    # 46 тестов
-.\gradlew.bat lintDebug            # 5 информационных предупреждений, ошибок нет
+.\gradlew.bat testDebugUnitTest    # 70 тестов
+.\gradlew.bat lintDebug            # информационные предупреждения, ошибок нет
 .\gradlew.bat assembleRelease      # R8 + подпись
 ```
 
@@ -231,7 +247,7 @@ app/src/test/java/.../engine/    юнит-тесты движка
 ## Проверка на другой машине
 
 ```powershell
-.\gradlew.bat testDebugUnitTest    # 46 тестов движка, LLM-слоя, свайпа и тем
+.\gradlew.bat testDebugUnitTest    # 70 тестов движка, LLM-слоя, свайпа и тем
 .\gradlew.bat assembleDebug        # сборка APK
 .\gradlew.bat lintDebug            # статический анализ
 ```

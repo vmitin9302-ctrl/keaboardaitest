@@ -33,6 +33,7 @@ import io.keaboard.ai.llm.OpenAiCompatibleClient
 import io.keaboard.ai.llm.ProviderSettings
 import io.keaboard.ai.llm.local.BundledModel
 import io.keaboard.ai.llm.local.LocalEngine
+import io.keaboard.ai.llm.local.LocalModel
 import io.keaboard.ai.llm.local.ModelCatalog
 import io.keaboard.ai.llm.local.ModelDownloader
 import io.keaboard.ai.settings.SettingsActivity
@@ -40,6 +41,7 @@ import io.keaboard.ai.ui.AssistantMode
 import io.keaboard.ai.ui.KeyboardView
 import io.keaboard.ai.ui.ThemeResolver
 import io.keaboard.ai.ui.Themes
+import java.io.File
 
 /**
  * IME-сервис: связывает системный InputMethodService с нашим View.
@@ -100,6 +102,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     /** Встроенную в APK модель готовим заранее, чтобы первый запрос не ждал копирования. */
     private fun prepareBundledModelIfNeeded() {
         if (!providerSettings.localEnabled) return
+        if (providerSettings.localModelId == ProviderSettings.CUSTOM_MODEL_ID) return
         val model = ModelCatalog.byId(providerSettings.localModelId)
         BundledModel.prepare(this, model) { }
     }
@@ -386,20 +389,15 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         }
 
         val instruction = when (mode) {
-            AssistantMode.CONTINUE ->
-                "Продолжи текст одной короткой фразой на том же языке. Верни только продолжение, без пояснений."
+            AssistantMode.CONTINUE -> providerSettings.promptContinue
 
-            AssistantMode.TRANSLATE ->
-                "Переведи текст: если он на русском — на английский, иначе на русский. " +
-                    "Верни только перевод, без пояснений."
+            AssistantMode.TRANSLATE -> providerSettings.promptTranslate
 
             AssistantMode.PROMPT -> ""
 
             AssistantMode.CUSTOM -> providerSettings.customPresetInstruction
 
-            else ->
-                "Перепиши текст короче и естественнее, сохрани язык и смысл. " +
-                    "Верни только переписанный текст, без пояснений."
+            else -> providerSettings.promptRewrite
         }
 
         llmClient?.cancel()
@@ -445,6 +443,36 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
 
     /** Офлайн-ветка: та же логика, но модель работает на устройстве. */
     private fun generateLocally(view: KeyboardView, userPrompt: String, text: String) {
+        if (providerSettings.localModelId == ProviderSettings.CUSTOM_MODEL_ID) {
+            val file = providerSettings.customModelPath?.let { File(it) }
+            if (file == null || !file.isFile) {
+                view.assistantFailed("Свой GGUF не выбран — Настройки → Локальная модель")
+                return
+            }
+            if (!localEngine.isAvailable()) {
+                view.assistantFailed("Нативное ядро недоступно на этом устройстве")
+                return
+            }
+            // Свой файл уже лежит во внутренней папке: проверки каталога и assets не нужны.
+            localEngine.generate(
+                model = LocalModel(
+                    id = ProviderSettings.CUSTOM_MODEL_ID,
+                    title = file.nameWithoutExtension,
+                    fileName = file.name,
+                    url = "",
+                    sizeBytes = file.length(),
+                    description = "Свой GGUF",
+                ),
+                prompt = ModelCatalog.buildChatPrompt(userPrompt, providerSettings.systemPrompt),
+                maxTokens = providerSettings.maxTokens,
+                temperature = providerSettings.temperature,
+                onToken = { token -> view.assistantAppend(token) },
+                onDone = { view.assistantDone() },
+                onError = { message -> view.assistantFailed(message) },
+            )
+            return
+        }
+
         val model = ModelCatalog.byId(providerSettings.localModelId)
         val ready = ModelDownloader(this).isDownloaded(model) || BundledModel.isReady(this, model)
 
