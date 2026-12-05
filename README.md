@@ -69,6 +69,15 @@ Android-клавиатура (IME) в духе Яндекс.Клавиатуры
 - в помощнике появился режим «Перевести» (через облако или локальную модель);
 - 46 юнит-тестов (+ свайп-матчер, темы, эмодзи).
 
+**Этап 6 — релиз**
+
+- release-сборка: R8 (обфускация + shrink ресурсов), APK 7,2 МБ против 8,2 МБ debug;
+- правила R8 сохраняют `LlamaBridge` и `TokenSink` — имена JNI-символов не ломаются;
+- подпись: локальный keystore (`keystore.properties` + `app/keaboard-release.jks`, оба в `.gitignore`);
+- экран «О программе»: версия и атрибуция лицензий (CC BY-SA 4.0 для словарей,
+  MIT для llama.cpp, Apache-2.0 для Qwen);
+- `lintVitalRelease` проходит без замечаний.
+
 ## Требования
 
 - JDK 17;
@@ -86,6 +95,21 @@ $env:JAVA_HOME = "C:\Program Files\Zulu\zulu-17"   # путь к вашему JD
 Исходники llama.cpp в репозиторий не коммитятся (в `.gitignore`): их скачивает скрипт,
 версия зафиксирована. Первая сборка с нативным кодом идёт несколько минут,
 последующие — секунды.
+
+Релиз (подписанный, с R8):
+
+```powershell
+.\gradlew.bat assembleRelease
+# app/build/outputs/apk/release/app-release.apk
+```
+
+Подпись берётся из `keystore.properties` в корне; файла нет — релиз собирается
+без подписи. Свой keystore для публикации делается так:
+
+```powershell
+keytool -genkeypair -keystore app/keaboard-release.jks -alias keaboard `
+  -keyalg RSA -keysize 2048 -validity 10000
+```
 
 APK: `app/build/outputs/apk/debug/app-debug.apk`
 
@@ -139,6 +163,7 @@ app/src/main/java/io/keaboard/ai/
   security/SecretStore.kt        AES-256/GCM поверх AndroidKeyStore
   clipboard/ClipboardStore.kt    история копирований
   settings/SettingsActivity.kt   настройки
+  settings/AboutActivity.kt      версия и лицензии
 app/src/main/assets/dict/        словари ru.txt, en.txt + NOTICE
 app/src/test/java/.../engine/    юнит-тесты движка
 ```

@@ -197,6 +197,9 @@ class SettingsActivity : Activity() {
 
         root.addView(section("Дальше"))
         root.addView(caption("• поиск GIF и стикеров\n• полноценная трассировка свайпа (сейчас — по пройденным клавишам)\n• вынос локальной модели в отдельный процесс"))
+        root.addView(button("О программе") {
+            startActivity(Intent(this, AboutActivity::class.java))
+        })
 
         val scroll = ScrollView(this)
         scroll.addView(root)
