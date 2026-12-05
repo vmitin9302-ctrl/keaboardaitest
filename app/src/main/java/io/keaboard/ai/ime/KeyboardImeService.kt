@@ -374,7 +374,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         localEngine.cancel()
         assistantOpen = true
         assistantSource = null
-        keyboardView?.showAssistantPanel(sourceText().take(160), providerSettings.localEnabled)
+        keyboardView?.showAssistantPanel(sourceText().take(160), providerSettings.localEnabled, providerSettings.customPresetTitle)
     }
 
     override fun onAssistantRequest(mode: String) {
@@ -394,6 +394,8 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
                     "Верни только перевод, без пояснений."
 
             AssistantMode.PROMPT -> ""
+
+            AssistantMode.CUSTOM -> providerSettings.customPresetInstruction
 
             else ->
                 "Перепиши текст короче и естественнее, сохрани язык и смысл. " +
@@ -498,9 +500,16 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         updateSuggestions()
     }
 
+    override fun onAssistantStop() {
+        llmClient?.cancel()
+        llmClient = null
+        if (::localEngine.isInitialized) localEngine.cancel()
+        keyboardView?.assistantFailed("Остановлено")
+    }
+
     override fun onAssistantModeToggle() {
         providerSettings.localEnabled = !providerSettings.localEnabled
-        keyboardView?.showAssistantPanel(sourceText().take(160), providerSettings.localEnabled)
+        keyboardView?.showAssistantPanel(sourceText().take(160), providerSettings.localEnabled, providerSettings.customPresetTitle)
     }
 
     override fun onAssistantClose() {

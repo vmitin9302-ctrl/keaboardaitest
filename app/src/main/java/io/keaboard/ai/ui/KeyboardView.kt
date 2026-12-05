@@ -38,6 +38,7 @@ object AssistantMode {
     const val TRANSLATE = "translate"
     const val INSERT = "insert"
     const val PROMPT = "prompt"
+    const val CUSTOM = "custom"
 }
 
 /**
@@ -71,6 +72,7 @@ class KeyboardView(
         fun onSwipeGesture(sequence: String)
         fun onStopVoiceInput()
         fun onAssistantModeToggle()
+        fun onAssistantStop()
     }
 
     var listener: Listener? = null
@@ -1208,18 +1210,41 @@ class KeyboardView(
         }
         popup.show()
     }
-    fun showAssistantPanel(preview: String, localMode: Boolean = false) {
+    fun showAssistantPanel(preview: String, localMode: Boolean = false, customPresetTitle: String = "Короче") {
         panelOpen = true
         body.removeAllViews()
         keyViews.clear()
         letterKeys.clear()
         assistantOutput.setLength(0)
 
-        val header = panelHeader("✨ Помощник") {
+        val header = LinearLayout(ui)
+        header.orientation = HORIZONTAL
+        header.gravity = Gravity.CENTER_VERTICAL
+        header.setPadding(dp(8), 0, dp(4), 0)
+
+        val titleView = TextView(ui)
+        titleView.text = "✨ Помощник"
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        titleView.setTextColor(colors.text)
+        header.addView(titleView, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+
+        val modeChip = textChip(if (localMode) "Локально" else "Облако") {
+            listener?.onAssistantModeToggle()
+        }
+        modeChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        header.addView(modeChip, LayoutParams(LayoutParams.WRAP_CONTENT, dp(28)))
+
+        val stopChip = textChip("Стоп") { listener?.onAssistantStop() }
+        stopChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        header.addView(stopChip, LayoutParams(LayoutParams.WRAP_CONTENT, dp(28)))
+
+        val closeChip = textChip("Готово") {
             listener?.onAssistantClose()
             rebuild()
             showHint(null)
         }
+        closeChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        header.addView(closeChip, LayoutParams(LayoutParams.WRAP_CONTENT, dp(28)))
         body.addView(header, LayoutParams(LayoutParams.MATCH_PARENT, dp(34)))
 
         val previewView = TextView(ui)
@@ -1255,11 +1280,13 @@ class KeyboardView(
             listOf(
                 "Переписать" to AssistantMode.REWRITE,
                 "Продолжить" to AssistantMode.CONTINUE,
+                "Перевести" to AssistantMode.TRANSLATE,
             ),
         )
         addActionRow(
             listOf(
-                "Перевести" to AssistantMode.TRANSLATE,
+                "Свой промпт" to AssistantMode.PROMPT,
+                customPresetTitle to AssistantMode.CUSTOM,
                 "Вставить" to AssistantMode.INSERT,
             ),
         )
@@ -1274,7 +1301,7 @@ class KeyboardView(
 
         actions.forEach { (label, mode) ->
             val accent = mode == AssistantMode.INSERT
-            val key = makeTextKey(label, special = !accent, accent = accent, sizeSp = 14f)
+            val key = makeTextKey(label, special = !accent, accent = accent, sizeSp = 12.5f)
             val keyParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
             keyParams.setMargins(dp(2), 0, dp(2), 0)
             key.layoutParams = keyParams
