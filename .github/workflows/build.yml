@@ -8,7 +8,9 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
+    env:
+      SDK_ROOT: /usr/local/lib/android/sdk
 
     steps:
       - uses: actions/checkout@v4
@@ -18,10 +20,18 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - uses: android-actions/setup-android@v3
-
-      - name: Установка NDK и CMake
-        run: sdkmanager --install "ndk;27.2.12479018" "cmake;3.22.1" > /dev/null
+      # На образе GitHub SDK уже стоит; ставим только нужные пакеты.
+      # Экшен setup-android не используем: он ломается на пакете "tools".
+      - name: Android SDK packages
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(ls -d "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager | head -n 1)"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1" > /dev/null
+          {
+            echo "ANDROID_HOME=$SDK_ROOT"
+            echo "ANDROID_SDK_ROOT=$SDK_ROOT"
+          } >> "$GITHUB_ENV"
 
       - name: Загрузка llama.cpp
         run: bash scripts/fetch-llama.sh
