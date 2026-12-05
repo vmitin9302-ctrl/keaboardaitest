@@ -45,6 +45,22 @@ class ProviderSettings(context: Context) {
 
     fun isConfigured(): Boolean = hasApiKey() && model.isNotBlank()
 
+    var systemPrompt: String
+        get() = prefs.getString(KEY_SYSTEM_PROMPT, null) ?: DEFAULT_SYSTEM_PROMPT
+        set(value) = prefs.edit().putString(KEY_SYSTEM_PROMPT, value.trim()).apply()
+
+    var temperature: Float
+        get() = prefs.getFloat(KEY_TEMPERATURE, 0.3f).coerceIn(0f, 1.2f)
+        set(value) = prefs.edit().putFloat(KEY_TEMPERATURE, value.coerceIn(0f, 1.2f)).apply()
+
+    var maxTokens: Int
+        get() = prefs.getInt(KEY_MAX_TOKENS, 256).coerceIn(64, 1024)
+        set(value) = prefs.edit().putInt(KEY_MAX_TOKENS, value.coerceIn(64, 1024)).apply()
+
+    var contextChars: Int
+        get() = prefs.getInt(KEY_CONTEXT_CHARS, 1500).coerceIn(300, 4000)
+        set(value) = prefs.edit().putInt(KEY_CONTEXT_CHARS, value.coerceIn(300, 4000)).apply()
+
     /** Отвечать локальной моделью вместо облака. */
     var localEnabled: Boolean
         get() = prefs.getBoolean(KEY_LOCAL_ENABLED, false)
@@ -58,7 +74,13 @@ class ProviderSettings(context: Context) {
         const val DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
         const val DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash"
 
+        const val DEFAULT_SYSTEM_PROMPT = "Ты помощник в клавиатуре. Отвечай кратко, по делу и только нужным текстом, без пояснений."
+
         private const val KEY_BASE_URL = "base_url"
+        private const val KEY_SYSTEM_PROMPT = "system_prompt"
+        private const val KEY_TEMPERATURE = "temperature"
+        private const val KEY_MAX_TOKENS = "max_tokens"
+        private const val KEY_CONTEXT_CHARS = "context_chars"
         private const val KEY_MODEL = "model"
         private const val KEY_LOCAL_ENABLED = "local_enabled"
         private const val KEY_LOCAL_MODEL = "local_model"

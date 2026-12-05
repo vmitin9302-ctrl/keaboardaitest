@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.graphics.Canvas
+import android.media.AudioManager
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
@@ -22,9 +23,11 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
 import io.keaboard.ai.R
+import io.keaboard.ai.clipboard.ClipEntry
 import io.keaboard.ai.clipboard.ClipboardStore
 import kotlin.math.abs
 
@@ -104,7 +107,6 @@ class KeyboardView(
     private var panelOpen = false
     private var isNumeric = false
     private var imeAction = EditorInfo.IME_ACTION_NONE
-    private var autoShift = false
     private var holdDeleting = false
 
     private var swipeStartX = 0f
@@ -342,7 +344,7 @@ class KeyboardView(
         addBottomRow()
     }
 
-    private fun newRow(container: LinearLayout, heightDp: Int = KEY_HEIGHT_DP): LinearLayout {
+    private fun newRow(container: LinearLayout, heightDp: Int = keyHeight()): LinearLayout {
         val row = LinearLayout(ui)
         row.orientation = HORIZONTAL
         val params = LayoutParams(LayoutParams.MATCH_PARENT, dp(heightDp))
@@ -595,6 +597,10 @@ class KeyboardView(
     }
 
     private fun onKey(label: String) {
+        if (prefs.getBoolean(PREF_SOUND, false)) {
+            val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            audio?.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD)
+        }
         if (prefs.getBoolean(PREF_HAPTICS, true)) {
             performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         }
@@ -680,7 +686,7 @@ class KeyboardView(
                     view.isPressed = true
                     stopDeleteRepeat()
                     listener?.onDeleteBackward()
-                    handler.postDelayed(deleteStart, REPEAT_DELAY_MS)
+                    handler.postDelayed(deleteStart, longPressDelay())
                     true
                 }
 
@@ -743,9 +749,10 @@ class KeyboardView(
         val myLocation = IntArray(2)
         getLocationOnScreen(myLocation)
 
-        val centerX = keyLocation[0] - myLocation[0] + key.width / 2f
-        val topY = (keyLocation[1] - myLocation[1] - dp(PREVIEW_SIZE_DP) - dp(4)).toFloat()
         val half = dp(PREVIEW_SIZE_DP) / 2f
+        val rawCenterX = keyLocation[0] - myLocation[0] + key.width / 2f
+        val centerX = rawCenterX.coerceIn(half, (width - half).coerceAtLeast(half))
+        val topY = (keyLocation[1] - myLocation[1] - dp(PREVIEW_SIZE_DP) - dp(4)).toFloat()
 
         previewRect.set(centerX - half, topY, centerX + half, topY + dp(PREVIEW_SIZE_DP).toFloat())
         previewLabel = label
@@ -792,7 +799,7 @@ class KeyboardView(
                         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                         showHint("Говорите…")
                         listener?.onStartVoiceInput()
-                    }.also { handler.postDelayed(it, VOICE_HOLD_MS) }
+                    }.also { handler.postDelayed(it, longPressDelay()) }
                     true
                 }
 
@@ -850,6 +857,7 @@ class KeyboardView(
             }
 
             MotionEvent.ACTION_MOVE -> {
+                if (!prefs.getBoolean(PREF_SWIPE, true)) return false
                 if (!swipeActive && !swipeDownOnSpace && keyViews.isNotEmpty()) {
                     val dx = abs(event.rawX - swipeStartX)
                     val dy = abs(event.rawY - swipeStartY)
@@ -1074,20 +1082,40 @@ class KeyboardView(
         keyViews.clear()
         letterKeys.clear()
 
-        val header = panelHeader("История копирований") {
+        val header = LinearLayout(ui)
+        header.orientation = HORIZONTAL
+        header.gravity = Gravity.CENTER_VERTICAL
+        header.setPadding(dp(8), 0, dp(8), 0)
+
+        val title = TextView(ui)
+        title.text = "Буфер обмена"
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        title.setTextColor(colors.text)
+        header.addView(title, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+
+        val clear = textChip("Очистить недавние") {
+            clipboardStore?.clearTemporary()
+            showClipboardPanel()
+        }
+        clear.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        header.addView(clear, LayoutParams(LayoutParams.WRAP_CONTENT, dp(28)))
+
+        val close = textChip("Готово") {
             rebuild()
             showHint(null)
         }
+        close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        header.addView(close, LayoutParams(LayoutParams.WRAP_CONTENT, dp(28)))
         body.addView(header, LayoutParams(LayoutParams.MATCH_PARENT, dp(34)))
 
         val scroll = ScrollView(ui)
         val list = LinearLayout(ui)
         list.orientation = VERTICAL
         scroll.addView(list)
-        body.addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, dp(170)))
+        body.addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, dp(190)))
 
-        val items = clipboardStore?.items().orEmpty()
-        if (items.isEmpty()) {
+        val entries = clipboardStore?.entries().orEmpty()
+        if (entries.isEmpty()) {
             val empty = TextView(ui)
             empty.text = "Пусто. Скопируйте текст — он появится здесь."
             empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
@@ -1097,32 +1125,87 @@ class KeyboardView(
             return
         }
 
-        items.take(40).forEach { item ->
-            val row = TextView(ui)
-            row.text = item.replace("\n", " ").take(80)
-            row.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            row.setTextColor(colors.text)
-            row.setPadding(dp(10), dp(8), dp(10), dp(8))
-            val params = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-            params.setMargins(dp(6), dp(2), dp(6), dp(2))
-            row.layoutParams = params
-            row.setBackgroundResource(R.drawable.key_bg)
-            row.setOnClickListener {
-                listener?.onCommit(item)
-                rebuild()
-                showHint("Вставлено из истории")
-            }
-            row.setOnLongClickListener {
-                clipboardStore?.remove(item)
-                showClipboardPanel()
-                true
-            }
-            list.addView(row)
+        val pinned = entries.filter { it.pinned }
+        val recent = entries.filterNot { it.pinned }
+
+        if (pinned.isNotEmpty()) {
+            list.addView(panelCaption("Закреплённые · долгий буфер"))
+            pinned.forEach { list.addView(clipboardRow(it)) }
+        }
+        if (recent.isNotEmpty()) {
+            list.addView(panelCaption("Недавние · удалятся после вставки"))
+            recent.forEach { list.addView(clipboardRow(it)) }
         }
     }
 
-    // ------------------------------------------------------------- помощник LLM
+    private fun clipboardRow(entry: ClipEntry): View {
+        val row = LinearLayout(ui)
+        row.orientation = HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setBackgroundResource(R.drawable.key_bg)
+        val params = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        params.setMargins(dp(6), dp(2), dp(6), dp(2))
+        row.layoutParams = params
 
+        val text = TextView(ui)
+        text.text = entry.text.replace("\n", " ")
+        text.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        text.setTextColor(colors.text)
+        text.maxLines = 2
+        text.ellipsize = TextUtils.TruncateAt.END
+        text.setPadding(dp(12), dp(10), dp(8), dp(10))
+        text.setOnClickListener {
+            listener?.onCommit(entry.text)
+            if (!entry.pinned) clipboardStore?.remove(entry.text)
+            rebuild()
+            showHint(if (entry.pinned) "Вставлено из долгого буфера" else "Вставлено и удалено")
+        }
+        row.addView(text, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+
+        val more = TextView(ui)
+        more.text = "⋮"
+        more.gravity = Gravity.CENTER
+        more.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+        more.setTextColor(colors.text)
+        more.isClickable = true
+        more.contentDescription = "Действия с записью"
+        more.setOnClickListener { showClipboardMenu(more, entry) }
+        row.addView(more, LayoutParams(dp(40), dp(40)))
+        return row
+    }
+
+    private fun showClipboardMenu(anchor: View, entry: ClipEntry) {
+        val popup = PopupMenu(ui, anchor)
+        if (entry.pinned) {
+            popup.menu.add(0, 1, 0, "Открепить")
+            popup.menu.add(0, 2, 0, "Удалить")
+        } else {
+            popup.menu.add(0, 1, 0, "Сохранить в долгий")
+            popup.menu.add(0, 2, 0, "Вставить и оставить")
+            popup.menu.add(0, 3, 0, "Удалить")
+        }
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1 -> if (entry.pinned) {
+                    clipboardStore?.unpin(entry.text)
+                } else {
+                    clipboardStore?.pin(entry.text)
+                    showHint("Сохранено в долгий буфер")
+                }
+
+                2 -> if (entry.pinned) {
+                    clipboardStore?.remove(entry.text)
+                } else {
+                    listener?.onCommit(entry.text)
+                }
+
+                else -> clipboardStore?.remove(entry.text)
+            }
+            showClipboardPanel()
+            true
+        }
+        popup.show()
+    }
     fun showAssistantPanel(preview: String) {
         panelOpen = true
         body.removeAllViews()
@@ -1225,6 +1308,15 @@ class KeyboardView(
 
     fun assistantText(): String = assistantOutput.toString()
 
+    private fun keyHeight(): Int = when (prefs.getString(PREF_HEIGHT, "normal")) {
+        "compact" -> 42
+        "tall" -> 52
+        else -> KEY_HEIGHT_DP
+    }
+
+    private fun longPressDelay(): Long =
+        (prefs.getString(PREF_LONG_PRESS, null)?.toIntOrNull() ?: 380).toLong().coerceIn(150L, 800L)
+
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun withAlpha(color: Int, alpha: Int): Int =
@@ -1242,6 +1334,10 @@ class KeyboardView(
     private companion object {
         const val PREF_NUMBER_ROW = "number_row"
         const val PREF_HAPTICS = "haptics"
+        const val PREF_HEIGHT = "keyboard_height"
+        const val PREF_SOUND = "sound"
+        const val PREF_SWIPE = "swipe_enabled"
+        const val PREF_LONG_PRESS = "long_press_ms"
         const val PREF_PREVIEW = "key_preview"
         const val KEY_HEIGHT_DP = 46
         const val NUMBER_ROW_HEIGHT_DP = 40

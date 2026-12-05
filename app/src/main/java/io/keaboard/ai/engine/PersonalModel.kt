@@ -76,6 +76,20 @@ class PersonalModel(context: Context) {
         }
     }
 
+    /** Сколько выучено слов и связок. */
+    fun stats(): Pair<Int, Int> = synchronized(lock) { words().size to pairs().size }
+
+    /** Полный сброс личного словаря. */
+    fun clear() {
+        synchronized(lock) {
+            wordsCache = HashMap()
+            pairsCache = HashMap()
+            wordsDirty = false
+            pairsDirty = false
+        }
+        prefs.edit().clear().apply()
+    }
+
     /** Запись на диск: по таймеру и при уничтожении сервиса. */
     fun flush() {
         handler.removeCallbacks(flushTask)

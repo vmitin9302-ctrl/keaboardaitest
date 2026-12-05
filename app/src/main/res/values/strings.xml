@@ -8,4 +8,6 @@
     <string name="error_prefix">Ошибка: %1$s</string>
     <string name="subtype_ru">Русский</string>
     <string name="subtype_en">English</string>
+    <string name="setting_choice">%1$s: %2$s</string>
+    <string name="dictionary_stats">Выучено: %1$d слов, %2$d связок</string>
 </resources>

@@ -2,6 +2,7 @@ package io.keaboard.ai.settings
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
@@ -19,6 +20,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import io.keaboard.ai.R
 import io.keaboard.ai.clipboard.ClipboardStore
+import io.keaboard.ai.engine.PersonalModel
 import io.keaboard.ai.llm.ProviderSettings
 import io.keaboard.ai.llm.local.BundledModel
 import io.keaboard.ai.llm.local.LlamaBridge
@@ -109,6 +111,83 @@ class SettingsActivity : Activity() {
             root.addView(toggle)
         }
 
+        root.addView(section("Ещё настройки"))
+
+        fun toggleRow(title: String, key: String, default: Boolean) {
+            val toggle = CheckBox(this)
+            toggle.text = title
+            toggle.isChecked = behavior.getBoolean(key, default)
+            toggle.setOnCheckedChangeListener { _, checked -> behavior.edit().putBoolean(key, checked).apply() }
+            root.addView(toggle)
+        }
+
+        fun choiceRow(title: String, key: String, options: List<Pair<String, String>>, default: String) {
+            val label = TextView(this)
+            label.textSize = 15f
+            label.setPadding(0, dp(8), 0, dp(4))
+            var current = behavior.getString(key, default) ?: default
+            fun render() {
+                val text = options.firstOrNull { it.second == current }?.first ?: current
+                label.text = getString(R.string.setting_choice, title, text)
+            }
+            render()
+            label.isClickable = true
+            label.setOnClickListener {
+                AlertDialog.Builder(this)
+                    .setTitle(title)
+                    .setItems(options.map { it.first }.toTypedArray()) { _, which ->
+                        current = options[which].second
+                        behavior.edit().putString(key, current).apply()
+                        render()
+                    }
+                    .show()
+            }
+            root.addView(label)
+        }
+
+        toggleRow("Звук клавиш", "sound", false)
+        toggleRow("Свайп-ввод", "swipe_enabled", true)
+        toggleRow("Двойной пробел → точка", "double_space_period", true)
+        toggleRow("Запоминать язык", "remember_language", true)
+        toggleRow("Сохранять историю копирований", "clipboard_enabled", true)
+
+        choiceRow(
+            "Высота клавиш",
+            "keyboard_height",
+            listOf("Компактная" to "compact", "Обычная" to "normal", "Высокая" to "tall"),
+            "normal",
+        )
+        choiceRow(
+            "Долгое нажатие",
+            "long_press_ms",
+            listOf("250 мс" to "250", "380 мс" to "380", "500 мс" to "500"),
+            "380",
+        )
+        choiceRow(
+            "Буфер: время жизни",
+            "clipboard_ttl_minutes",
+            listOf("15 минут" to "15", "1 час" to "60", "1 день" to "1440", "Не удалять" to "0"),
+            "60",
+        )
+
+        val personalModel = PersonalModel(this)
+        val dictionaryStats = caption("")
+        fun renderStats() {
+            val (words, pairs) = personalModel.stats()
+            dictionaryStats.text = getString(R.string.dictionary_stats, words, pairs)
+        }
+        renderStats()
+        root.addView(dictionaryStats)
+        root.addView(button("Сбросить личный словарь") {
+            AlertDialog.Builder(this)
+                .setMessage("Удалить выученные слова и связки?")
+                .setPositiveButton("Сбросить") { _, _ ->
+                    personalModel.clear()
+                    renderStats()
+                }
+                .setNegativeButton("Отмена", null)
+                .show()
+        })
         root.addView(section("Микрофон"))
 
         val micStatus = caption("")

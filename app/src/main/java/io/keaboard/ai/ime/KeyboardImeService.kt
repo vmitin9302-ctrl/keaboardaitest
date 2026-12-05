@@ -72,6 +72,8 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     private var lastOriginal: String? = null
     private var lastCorrected: String? = null
     private var undoUntil = 0L
+    private var swipeWord: String? = null
+    private var swipeAlternatives: List<String> = emptyList()
 
     private val settingsPrefs by lazy {
         getSharedPreferences("keaboard_settings", Context.MODE_PRIVATE)
@@ -79,6 +81,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
 
     override fun onCreate() {
         super.onCreate()
+        russian = settingsPrefs.getBoolean(PREF_LAST_RUSSIAN, true)
         clipboardStore = ClipboardStore(this)
         personal = PersonalModel(this)
         providerSettings = ProviderSettings(this)
@@ -191,6 +194,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         super.onFinishInputView(finishingInput)
         stopVoice()
         onAssistantClose()
+        personal.flush()
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
@@ -289,7 +293,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     override fun onEnter() {
         val connection = currentInputConnection ?: return
         val current = currentWordBefore(connection)
-        if (current.isNotEmpty()) personal.recordWord(current)
+        if (current.isNotEmpty() && !sensitiveInput) personal.recordWord(current)
         if (!sendDefaultEditorAction(true)) {
             connection.commitText("\n", 1)
         }
@@ -298,6 +302,24 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
 
     override fun onSuggestionPicked(word: String) {
         val connection = currentInputConnection ?: return
+
+        // Подсказка после свайпа заменяет только что вставленное слово целиком.
+        val swapped = swipeWord
+        if (swapped != null && word in swipeAlternatives) {
+            val expected = "$swapped "
+            val before = connection.getTextBeforeCursor(expected.length, 0)?.toString()
+            if (before == expected) {
+                connection.deleteSurroundingText(expected.length, 0)
+                connection.commitText("$word ", 1)
+                swipeWord = null
+                swipeAlternatives = emptyList()
+                if (!sensitiveInput) personal.recordWord(word)
+                return
+            }
+        }
+        swipeWord = null
+        swipeAlternatives = emptyList()
+
         val current = currentWordBefore(connection)
         if (current.isNotEmpty()) {
             connection.deleteSurroundingText(current.length, 0)
@@ -309,6 +331,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
 
     override fun onLanguageChanged(russian: Boolean) {
         this.russian = russian
+        settingsPrefs.edit().putBoolean(PREF_LAST_RUSSIAN, russian).apply()
         loadDictionaries()
         updateSuggestions()
     }
@@ -321,11 +344,10 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         val matches = SwipeMatcher.topMatches(sequence, lexicon, SWIPE_ALTERNATIVES)
         val word = matches.firstOrNull() ?: return
         currentInputConnection?.commitText("$word ", 1)
-        personal.recordWord(word)
-        if (matches.size > 1) {
-            keyboardView?.showHint("Свайп: " + matches.drop(1).joinToString(", "))
-        }
-        updateSuggestions()
+        if (!sensitiveInput) personal.recordWord(word)
+        swipeWord = word
+        swipeAlternatives = matches
+        keyboardView?.setSuggestions(matches)
         requestAutoShift()
     }
 
@@ -472,8 +494,9 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     private fun sourceText(): String {
         val connection = currentInputConnection ?: return ""
         val selected = connection.getSelectedText(0)?.toString()
-        if (!selected.isNullOrBlank()) return selected.trim().take(MAX_SOURCE_CHARS)
-        return connection.getTextBeforeCursor(MAX_SOURCE_CHARS, 0)?.toString().orEmpty().trim()
+        val limit = providerSettings.contextChars
+        if (!selected.isNullOrBlank()) return selected.trim().take(limit)
+        return connection.getTextBeforeCursor(limit, 0)?.toString().orEmpty().trim()
     }
 
     // -------------------------------------------------------------- подсказки
@@ -513,7 +536,11 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         val before = connection.getTextBeforeCursor(64, 0)?.toString().orEmpty()
 
         // Двойной пробел после буквы или цифры превращается в «. ».
-        val sentence = SentenceCase.doubleSpaceReplacement(before)
+        val sentence = if (settingsPrefs.getBoolean(PREF_DOUBLE_SPACE, true)) {
+            SentenceCase.doubleSpaceReplacement(before)
+        } else {
+            null
+        }
         if (sentence != null && !sensitiveInput) {
             connection.deleteSurroundingText(1, 0)
             connection.commitText(sentence, 1)
@@ -584,6 +611,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
 
     private fun captureClipboard() {
         if (sensitiveInput) return
+        if (!settingsPrefs.getBoolean(PREF_CLIPBOARD_ENABLED, true)) return
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val clip = clipboard.primaryClip ?: return
         if (clip.itemCount == 0) return
@@ -673,6 +701,9 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         const val UNDO_WINDOW_MS = 4000L
         const val PREF_AUTOCORRECT = "autocorrect"
         const val PREF_AUTOCAP = "autocap"
+        const val PREF_DOUBLE_SPACE = "double_space_period"
+        const val PREF_CLIPBOARD_ENABLED = "clipboard_enabled"
+        const val PREF_LAST_RUSSIAN = "last_russian"
         const val LEGACY_SENSITIVE_KEY = "android.content.extra.IS_SENSITIVE"
     }
 }
