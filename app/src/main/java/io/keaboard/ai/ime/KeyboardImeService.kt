@@ -38,6 +38,7 @@ import io.keaboard.ai.llm.local.ModelCatalog
 import io.keaboard.ai.llm.local.ModelDownloader
 import io.keaboard.ai.settings.SettingsActivity
 import io.keaboard.ai.ui.AssistantMode
+import io.keaboard.ai.ui.KeyboardRootLayout
 import io.keaboard.ai.ui.KeyboardView
 import io.keaboard.ai.ui.ThemeResolver
 import io.keaboard.ai.ui.Themes
@@ -53,6 +54,7 @@ import java.io.File
 class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
 
     private var keyboardView: KeyboardView? = null
+    private var keyboardRoot: KeyboardRootLayout? = null
     private lateinit var clipboardStore: ClipboardStore
     private lateinit var personal: PersonalModel
     private lateinit var providerSettings: ProviderSettings
@@ -65,7 +67,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     private var russian = true
     private var dictionariesLoading = false
     private var speechRecognizer: SpeechRecognizer? = null
-    private var appliedThemeId: String? = null
+    private var appliedAppearance: String? = null
     private var sensitiveInput = false
     private var clipboardListener: ClipboardManager.OnPrimaryClipChangedListener? = null
     private var assistantSource: String? = null
@@ -134,7 +136,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     override fun onCreateInputView(): View = createKeyboardView()
 
     /** Тема применяется через ContextThemeWrapper: View и его дети читают атрибуты стиля. */
-    private fun createKeyboardView(): KeyboardView {
+    private fun createKeyboardView(): View {
         val theme = ThemeResolver.resolve(
             this,
             settingsPrefs.getString(Themes.PREF_THEME, Themes.AUTO),
@@ -142,9 +144,15 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         val view = KeyboardView(this, theme, russian)
         view.listener = this
         view.clipboardStore = clipboardStore
+
+        // Фон и живой эффект — отдельный слой под клавиатурой.
+        val root = KeyboardRootLayout(this, theme)
+        root.setContent(view)
+
         keyboardView = view
-        appliedThemeId = theme.id
-        return view
+        keyboardRoot = root
+        appliedAppearance = ThemeResolver.appearanceSignature(this, theme)
+        return root
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
@@ -154,9 +162,10 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
             this,
             settingsPrefs.getString(Themes.PREF_THEME, Themes.AUTO),
         )
-        if (theme.id != appliedThemeId) {
+        if (ThemeResolver.appearanceSignature(this, theme) != appliedAppearance) {
             setInputView(createKeyboardView())
         }
+        keyboardRoot?.resumeLive()
         keyboardView?.setInputType(info?.inputType ?: 0)
         keyboardView?.setImeAction(
             (info?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION,
@@ -172,7 +181,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
             this,
             settingsPrefs.getString(Themes.PREF_THEME, Themes.AUTO),
         )
-        if (theme.id != appliedThemeId) {
+        if (ThemeResolver.appearanceSignature(this, theme) != appliedAppearance) {
             setInputView(createKeyboardView())
         }
     }
@@ -195,10 +204,16 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        keyboardRoot?.pauseLive()
         super.onFinishInputView(finishingInput)
         stopVoice()
         onAssistantClose()
         personal.flush()
+    }
+
+    override fun onWindowHidden() {
+        keyboardRoot?.pauseLive()
+        super.onWindowHidden()
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
@@ -230,6 +245,8 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onDestroy() {
+        keyboardRoot?.pauseLive()
+        keyboardRoot = null
         stopVoice()
         onAssistantClose()
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager

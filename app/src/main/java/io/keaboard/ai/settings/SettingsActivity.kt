@@ -8,12 +8,15 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -40,6 +43,8 @@ import io.keaboard.ai.llm.local.BundledModel
 import io.keaboard.ai.llm.local.LlamaBridge
 import io.keaboard.ai.llm.local.ModelCatalog
 import io.keaboard.ai.llm.local.ModelDownloader
+import io.keaboard.ai.ui.ThemePreviewView
+import io.keaboard.ai.ui.ThemeResolver
 import io.keaboard.ai.ui.Themes
 import java.io.File
 import java.io.FileOutputStream
@@ -67,6 +72,11 @@ class SettingsActivity : Activity() {
     private var providerStatus: TextView? = null
     private var connectionStatus: TextView? = null
     private var customStatus: TextView? = null
+    private var preview: ThemePreviewView? = null
+    private var themeChoiceLabel: TextView? = null
+    private var themeOptions: MutableList<Pair<String, String>>? = null
+    private var customBgStatus: TextView? = null
+    private var customBgBusy = false
     private var checkClient: LlmClient? = null
     private var ggufBusy = false
 
@@ -114,7 +124,8 @@ class SettingsActivity : Activity() {
         root.addView(caption("Локальная клавиатура с on-device LLM: раскладка, подсказки, буфер, голос и помощник."))
 
         buildKeyboardCard()
-        buildThemeCard()
+        buildAppearanceCard()
+        buildBackgroundCard()
         buildBehaviorCard()
         buildSizesCard()
         buildDictionaryCard()
@@ -159,16 +170,141 @@ class SettingsActivity : Activity() {
         }
     }
 
-    private fun buildThemeCard() {
-        card("Тема") { c ->
+    private fun buildAppearanceCard() {
+        card("Внешний вид") { c ->
+            val previewView = ThemePreviewView(this)
+            preview = previewView
+            row(c, previewView, heightDp = 158)
+
             val themePrefs = getSharedPreferences("keaboard_settings", MODE_PRIVATE)
             val current = themePrefs.getString(Themes.PREF_THEME, Themes.AUTO) ?: Themes.AUTO
-            val options = listOf("Авто (по системе)" to Themes.AUTO) +
-                Themes.all.map { it.title to it.id }
-            choice(c, "Тема", options, current) { id ->
-                themePrefs.edit().putString(Themes.PREF_THEME, id).apply()
+            val options = mutableListOf("Авто (по системе)" to Themes.AUTO)
+            Themes.all.forEach { options.add(it.title to it.id) }
+            if (current == ThemeResolver.CUSTOM ||
+                !prefs.getString(ThemeResolver.PREF_CUSTOM_BG, null).isNullOrBlank()
+            ) {
+                options.add("Своё фото" to ThemeResolver.CUSTOM)
             }
-            row(c, caption("Тема применится при следующем показе клавиатуры."))
+            themeOptions = options
+            themeChoiceLabel = choice(c, "Тема", options, current) { id ->
+                themePrefs.edit().putString(Themes.PREF_THEME, id).apply()
+                previewView.refresh()
+            }
+
+            val style = prefs.getString(ThemeResolver.PREF_KEY_STYLE, "auto") ?: "auto"
+            choice(
+                c,
+                "Стиль клавиш",
+                listOf(
+                    "Как в теме" to "auto",
+                    "Стекло" to "glass",
+                    "Неон" to "neon",
+                    "3D" to "3d",
+                    "Плоский" to "flat",
+                ),
+                style,
+            ) { value ->
+                prefs.edit().putString(ThemeResolver.PREF_KEY_STYLE, value).apply()
+                previewView.refresh()
+            }
+
+            choice(
+                c,
+                "Скругление клавиш",
+                listOf("4 dp" to "4", "8 dp" to "8", "14 dp" to "14"),
+                prefs.getInt(ThemeResolver.PREF_KEY_RADIUS, 8).toString(),
+            ) { value ->
+                prefs.edit().putInt(ThemeResolver.PREF_KEY_RADIUS, value.toInt()).apply()
+                previewView.refresh()
+            }
+
+            val opacity = (ThemeResolver.keyOpacity(this, resolvedTheme()) * 100).toInt()
+            choice(
+                c,
+                "Прозрачность клавиш",
+                listOf("50 %" to "50", "75 %" to "75", "90 %" to "90", "100 %" to "100"),
+                opacity.toString(),
+            ) { value ->
+                prefs.edit().putInt(ThemeResolver.PREF_KEY_OPACITY, value.toInt()).apply()
+                previewView.refresh()
+            }
+
+            row(c, caption("Изменения применятся при следующем показе клавиатуры."))
+        }
+    }
+
+    private fun buildBackgroundCard() {
+        card("Фон и эффекты") { c ->
+            val live = prefs.getString(ThemeResolver.PREF_LIVE_EFFECT, "auto") ?: "auto"
+            choice(
+                c,
+                "Живой эффект",
+                listOf(
+                    "Как в теме" to "auto",
+                    "Нет" to "none",
+                    "Северное сияние" to "aurora",
+                    "Пульс неона" to "neon_pulse",
+                    "Частицы" to "particles",
+                ),
+                live,
+            ) { value ->
+                prefs.edit().putString(ThemeResolver.PREF_LIVE_EFFECT, value).apply()
+                preview?.refresh()
+            }
+
+            val dim = prefs.getInt(ThemeResolver.PREF_BG_DIM, -1)
+            choice(
+                c,
+                "Затемнение фона",
+                listOf(
+                    "Авто (по теме)" to "-1",
+                    "0 %" to "0",
+                    "25 %" to "25",
+                    "45 %" to "45",
+                    "65 %" to "65",
+                ),
+                dim.toString(),
+            ) { value ->
+                prefs.edit().putInt(ThemeResolver.PREF_BG_DIM, value.toInt()).apply()
+                preview?.refresh()
+            }
+
+            val state = caption(customBackgroundStatus())
+            customBgStatus = state
+            row(c, state)
+            row(c, button("Выбрать своё фото / GIF") { pickCustomBackground() })
+            row(
+                c,
+                switchRow(
+                    "Тёмные буквы на своём фото",
+                    prefs.getBoolean(ThemeResolver.PREF_CUSTOM_DARK_TEXT, false),
+                ) { checked ->
+                    prefs.edit().putBoolean(ThemeResolver.PREF_CUSTOM_DARK_TEXT, checked).apply()
+                    preview?.refresh()
+                },
+            )
+            row(c, button("Убрать своё фото") { removeCustomBackground() })
+            row(c, caption("Статичное фото сжимается в WebP 85 %, GIF/WebP-анимация копируется как есть."))
+        }
+    }
+
+    private fun resolvedTheme(): io.keaboard.ai.ui.KeyTheme =
+        ThemeResolver.resolve(
+            this,
+            prefs.getString(Themes.PREF_THEME, Themes.AUTO),
+        )
+
+    private fun customBackgroundStatus(): String {
+        val path = prefs.getString(ThemeResolver.PREF_CUSTOM_BG, null)
+        if (path.isNullOrBlank()) return "Своё фото не выбрано"
+        val file = File(path)
+        if (!file.isFile) return "Файл не найден: ${file.name}"
+        val animated = prefs.getBoolean(ThemeResolver.PREF_CUSTOM_ANIMATED, false)
+        return buildString {
+            append(file.name)
+            append(" · ")
+            append(formatSize(file.length()))
+            if (animated) append(" · анимация")
         }
     }
 
@@ -677,6 +813,232 @@ class SettingsActivity : Activity() {
             .show()
     }
 
+    // --------------------------------------------------------- своё фото и анимация
+
+    private fun pickCustomBackground() {
+        if (customBgBusy) return
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+        }
+        try {
+            startActivityForResult(intent, REQUEST_PHOTO)
+        } catch (e: Exception) {
+            customBgStatus?.text = "Не удалось открыть галерею: ${e.message}"
+        }
+    }
+
+    /**
+     * GIF и анимированный WebP копируем как есть (ImageDecoder умеет их на API 28+).
+     * Всё остальное декодируем с inSampleSize, даунскейлим до 1080 px и сжимаем в WebP 85 %.
+     */
+    private fun importCustomBackground(uri: Uri) {
+        if (customBgBusy) return
+        customBgBusy = true
+        customBgStatus?.text = "Проверяю изображение…"
+
+        Thread {
+            val dir = File(filesDir, "themes")
+            try {
+                if (!dir.exists() && !dir.mkdirs()) {
+                    throw IllegalStateException("Не удалось создать папку themes")
+                }
+                val expected = contentSize(uri)
+                if (expected != null && expected > 0 && dir.usableSpace < expected + 8L * 1024 * 1024) {
+                    throw IllegalStateException("Мало места на диске")
+                }
+
+                val mime = contentResolver.getType(uri).orEmpty()
+                val name = displayName(uri).orEmpty()
+                val isImageMime = mime.startsWith("image/")
+                val isImageName = name.endsWith(".gif", true) ||
+                    name.endsWith(".webp", true) ||
+                    name.endsWith(".png", true) ||
+                    name.endsWith(".jpg", true) ||
+                    name.endsWith(".jpeg", true)
+                if (!isImageMime && !isImageName) {
+                    throw IllegalArgumentException("Нужен файл изображения")
+                }
+
+                val header = readHeader(uri, 32)
+                val gif = hasPrefix(header, "GIF8")
+                val animatedWebp = isAnimatedWebp(header)
+                val animated = (gif || animatedWebp) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+
+                if (animated) {
+                    val extension = if (gif) "gif" else "webp"
+                    val target = File(dir, "custom_anim.$extension")
+                    val part = File(dir, "custom_anim.$extension.part")
+                    copyRaw(uri, part)
+                    if (target.exists() && !target.delete()) {
+                        throw IllegalStateException("Не удалось заменить анимацию")
+                    }
+                    if (!part.renameTo(target)) {
+                        throw IllegalStateException("Не удалось сохранить анимацию")
+                    }
+                    File(dir, if (gif) "custom_anim.webp" else "custom_anim.gif").delete()
+                    File(dir, "custom_bg.webp").delete()
+                    publishCustomBackground(target, animated = true)
+                } else {
+                    val target = File(dir, "custom_bg.webp")
+                    val part = File(dir, "custom_bg.webp.part")
+                    val bitmap = decodeScaled(uri)
+                        ?: throw IllegalArgumentException("Не удалось прочитать изображение")
+                    FileOutputStream(part).use { output ->
+                        if (!bitmap.compress(Bitmap.CompressFormat.WEBP, 85, output)) {
+                            throw IllegalStateException("Не удалось сжать WebP")
+                        }
+                    }
+                    bitmap.recycle()
+                    if (target.exists() && !target.delete()) {
+                        throw IllegalStateException("Не удалось заменить фон")
+                    }
+                    if (!part.renameTo(target)) {
+                        throw IllegalStateException("Не удалось сохранить фон")
+                    }
+                    File(dir, "custom_anim.gif").delete()
+                    File(dir, "custom_anim.webp").delete()
+                    publishCustomBackground(target, animated = false)
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    if (!destroyed) {
+                        customBgBusy = false
+                        customBgStatus?.text = "Ошибка: ${e.message ?: "не удалось импортировать фото"}"
+                    }
+                }
+            }
+        }.apply {
+            isDaemon = true
+            name = "keaboard-photo-import"
+        }.start()
+    }
+
+    private fun publishCustomBackground(file: File, animated: Boolean) {
+        // Настройки сохраняем до обновления UI: поворот экрана не должен терять импорт.
+        prefs.edit()
+            .putString(ThemeResolver.PREF_CUSTOM_BG, file.absolutePath)
+            .putBoolean(ThemeResolver.PREF_CUSTOM_ANIMATED, animated)
+            .putString(Themes.PREF_THEME, ThemeResolver.CUSTOM)
+            .apply()
+        runOnUiThread {
+            if (destroyed) return@runOnUiThread
+            customBgBusy = false
+            customBgStatus?.text = customBackgroundStatus()
+            themeOptions?.let { options ->
+                if (options.none { it.second == ThemeResolver.CUSTOM }) {
+                    options.add("Своё фото" to ThemeResolver.CUSTOM)
+                }
+            }
+            themeChoiceLabel?.text = getString(R.string.setting_choice, "Тема", "Своё фото")
+            preview?.refresh()
+        }
+    }
+
+    private fun removeCustomBackground() {
+        if (customBgBusy) return
+        AlertDialog.Builder(this)
+            .setMessage("Удалить своё фото и вернуть обычную тему?")
+            .setPositiveButton("Удалить") { _, _ ->
+                val dir = File(filesDir, "themes")
+                File(dir, "custom_bg.webp").delete()
+                File(dir, "custom_anim.gif").delete()
+                File(dir, "custom_anim.webp").delete()
+                prefs.edit()
+                    .remove(ThemeResolver.PREF_CUSTOM_BG)
+                    .putBoolean(ThemeResolver.PREF_CUSTOM_ANIMATED, false)
+                    .putString(Themes.PREF_THEME, Themes.AUTO)
+                    .apply()
+                customBgStatus?.text = customBackgroundStatus()
+                themeOptions?.removeAll { it.second == ThemeResolver.CUSTOM }
+                themeChoiceLabel?.text = getString(R.string.setting_choice, "Тема", "Авто (по системе)")
+                preview?.refresh()
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun decodeScaled(uri: Uri): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri).use { input ->
+            if (input == null) return null
+            BitmapFactory.decodeStream(input, null, bounds)
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        var sample = 1
+        while (bounds.outWidth / sample > MAX_BG_WIDTH) sample *= 2
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = contentResolver.openInputStream(uri).use { input ->
+            if (input == null) null else BitmapFactory.decodeStream(input, null, options)
+        } ?: return null
+
+        if (decoded.width <= MAX_BG_WIDTH) return decoded
+        val height = (decoded.height * (MAX_BG_WIDTH.toFloat() / decoded.width)).toInt()
+            .coerceAtLeast(1)
+        val scaled = Bitmap.createScaledBitmap(decoded, MAX_BG_WIDTH, height, true)
+        if (scaled !== decoded) decoded.recycle()
+        return scaled
+    }
+
+    private fun readHeader(uri: Uri, maxBytes: Int): ByteArray {
+        val buffer = ByteArray(maxBytes)
+        var count = 0
+        contentResolver.openInputStream(uri).use { input ->
+            if (input == null) return ByteArray(0)
+            while (count < maxBytes) {
+                val read = input.read(buffer, count, maxBytes - count)
+                if (read <= 0) break
+                count += read
+            }
+        }
+        return buffer.copyOf(count)
+    }
+
+    private fun hasPrefix(bytes: ByteArray, prefix: String): Boolean {
+        if (bytes.size < prefix.length) return false
+        return prefix.indices.all { bytes[it] == prefix[it].code.toByte() }
+    }
+
+    /** У WebP-контейнера VP8X флаг анимации — бит 0x02 в байте после размера чанка. */
+    private fun isAnimatedWebp(header: ByteArray): Boolean {
+        if (header.size < 21) return false
+        if (!hasPrefix(header, "RIFF")) return false
+        if (header[8] != 'W'.code.toByte() ||
+            header[9] != 'E'.code.toByte() ||
+            header[10] != 'B'.code.toByte() ||
+            header[11] != 'P'.code.toByte()
+        ) {
+            return false
+        }
+        if (header[12] != 'V'.code.toByte() ||
+            header[13] != 'P'.code.toByte() ||
+            header[14] != '8'.code.toByte() ||
+            header[15] != 'X'.code.toByte()
+        ) {
+            return false
+        }
+        return (header[20].toInt() and 0x02) != 0
+    }
+
+    private fun copyRaw(uri: Uri, target: File) {
+        contentResolver.openInputStream(uri).use { input ->
+            if (input == null) throw IllegalStateException("Не удалось открыть файл")
+            FileOutputStream(target).use { output -> input.copyTo(output, 1 shl 20) }
+        }
+    }
+
+    private fun displayName(uri: Uri): String? = try {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getString(0) else null
+        }
+    } catch (e: Exception) {
+        null
+    }
+
     // ------------------------------------------------------------- импорт GGUF
 
     private fun pickGguf() {
@@ -694,8 +1056,10 @@ class SettingsActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_GGUF && resultCode == RESULT_OK) {
-            data?.data?.let { importGguf(it) }
+        if (resultCode != RESULT_OK) return
+        when (requestCode) {
+            REQUEST_GGUF -> data?.data?.let { importGguf(it) }
+            REQUEST_PHOTO -> data?.data?.let { importCustomBackground(it) }
         }
     }
 
@@ -844,13 +1208,17 @@ class SettingsActivity : Activity() {
         root.addView(card, params)
     }
 
-    private fun row(card: LinearLayout, view: View) {
+    private fun row(card: LinearLayout, view: View, heightDp: Int? = null) {
         if (card.childCount > 0) card.addView(divider())
         card.addView(
             view,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
+                if (heightDp == null) {
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                } else {
+                    dp(heightDp)
+                },
             ),
         )
     }
@@ -1042,6 +1410,8 @@ class SettingsActivity : Activity() {
     private companion object {
         const val REQUEST_MIC = 1001
         const val REQUEST_GGUF = 1002
+        const val REQUEST_PHOTO = 1003
+        const val MAX_BG_WIDTH = 1080
         val GGUF_MAGIC = byteArrayOf('G'.code.toByte(), 'G'.code.toByte(), 'U'.code.toByte(), 'F'.code.toByte())
     }
 }

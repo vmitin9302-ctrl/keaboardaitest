@@ -93,6 +93,23 @@ Android-клавиатура (IME) в духе Яндекс.Клавиатуры
   цвета подстраиваются под светлую и тёмную системную тему;
 - 5 новых юнит-тестов на пресеты провайдеров (всего 70).
 
+**Этап 8 — премиальные темы и свои обои**
+
+- 6 фото-тем: Obsidian Gold, Aurora Night, Cyber Glass, Liquid Amber, Sakura Silk,
+  Arctic Frost; фоны лежат в `res/drawable-nodpi` как WebP 1080×720 (q85), поэтому
+  система не апскейлит их в памяти;
+- 4 стиля клавиш (Стекло / Неон / 3D / Плоский), скругление 4/8/14 dp и прозрачность
+  50–100 %; фоны клавиш генерируются в `KeyDrawableFactory` (StateListDrawable:
+  обычное и нажатое состояние), без XML-дров;
+- живые эффекты на Canvas (~30 FPS, ValueAnimator): северное сияние, пульс неона,
+  частицы; пауза в `onWindowVisibilityChanged`, `onDetachedFromWindow` и
+  `onFinishInputView`, чтобы не тратить батарею;
+- своё фото / GIF / анимированный WebP из галереи: статичное сжимается в WebP 85 %
+  с даунскейлом до 1080 px, анимация копируется как есть и играется через
+  `ImageDecoder` + `AnimatedImageDrawable` (API 28+);
+- мини-превью внешнего вида в настройках и выбор цвета букв для своего фото;
+- 10 новых юнит-тестов на разрешение тем и цветовую арифметику (всего 80).
+
 ## Требования
 
 - JDK 17;
@@ -174,8 +191,13 @@ adb install -r app\build\outputs\apk\debug\app-debug.apk
 app/src/main/java/io/keaboard/ai/
   ime/KeyboardImeService.kt      IME-сервис: ввод, подсказки, автокоррекция, голос, клипборд
   ui/KeyboardView.kt             отрисовка клавиатуры, панели, свайп, жесты
+  ui/KeyboardRootLayout.kt       слои: фото-фон, живой эффект, затемнение, клавиатура
+  ui/LiveBackgroundView.kt       Canvas-эффекты (сияние, неон, частицы) на ValueAnimator
+  ui/KeyDrawableFactory.kt       StateListDrawable клавиш под стиль/радиус/прозрачность
+  ui/ThemePreviewView.kt         мини-превью внешнего вида в настройках
+  ui/ColorMath.kt                чистая цветовая арифметика (тестируется на JVM)
   ui/KeyboardLayouts.kt          раскладки RU/EN/SYM/цифры
-  ui/Theme.kt                    палитры и выбор темы (включая авто)
+  ui/Theme.kt                    палитры, стили клавиш, живые эффекты и фото-темы
   ui/EmojiData.kt                эмодзи по категориям и каомодзи
   engine/SwipeMatcher.kt         подбор слова по последовательности клавиш
   engine/Lexicon.kt              словарь: бинарный поиск, префиксы, кандидаты по длине
@@ -197,6 +219,7 @@ app/src/main/java/io/keaboard/ai/
   settings/SettingsActivity.kt   настройки
   settings/AboutActivity.kt      версия и лицензии
 app/src/main/assets/dict/        словари ru.txt, en.txt + NOTICE
+app/src/main/res/drawable-nodpi/ фоны 6 премиум-тем (WebP 1080×720)
 app/src/test/java/.../engine/    юнит-тесты движка
 ```
 
@@ -215,7 +238,7 @@ app/src/test/java/.../engine/    юнит-тесты движка
 1. **Машинные проверки** (минуты, без телефона):
 
 ```powershell
-.\gradlew.bat testDebugUnitTest    # 70 тестов
+.\gradlew.bat testDebugUnitTest    # 80 тестов
 .\gradlew.bat lintDebug            # информационные предупреждения, ошибок нет
 .\gradlew.bat assembleRelease      # R8 + подпись
 ```
@@ -231,10 +254,15 @@ app/src/test/java/.../engine/    юнит-тесты движка
 
 - цвета — атрибуты темы (`kbBackground`, `kbKey`, `kbKeySpecial`, `kbText`, `kbAccent`,
   `kbOnAccent`, `kbRipple`, `kbTrail`) в `res/values/attrs.xml`;
-- палитры — стили `Theme.Keaboard.*` в `res/values/themes.xml`; светлая, тёмная,
-  «Океан», «Песок» плюс режим «как в системе»;
-- фон клавиш — `res/drawable/key_bg*.xml`: ripple + layer-list, где тёмный слой
-  сдвинут на 1.5dp и даёт эффект «объёмной» клавиши;
+- палитры — стили `Theme.Keaboard.*` в `res/values/themes.xml` (светлая, тёмная,
+  «Океан», «Песок», «как в системе»), плюс 6 фото-тем с явной `ColorPalette`
+  и WebP-фоном из `res/drawable-nodpi`;
+- фон клавиш — `KeyDrawableFactory`: StateListDrawable с обычным и нажатым
+  состоянием, стилями Стекло / Неон / 3D / Плоский, скруглением и прозрачностью;
+- фото-слой — `KeyboardRootLayout`: ImageView (CENTER_CROP), `LiveBackgroundView`,
+  затемнение и прозрачный `KeyboardView` сверху;
+- новый фото-фон — положить WebP 1080×720 в `drawable-nodpi` и добавить одну
+  `KeyTheme` с `bgResId` и `ColorPalette` в `Themes.all`;
 - иконки верхней панели и служебных клавиш — монохромные векторы `ic_kb_*`,
   красятся через `imageTintList`, поэтому работают в любой палитре;
 - превью нажатия рисуется прямо на холсте клавиатуры, а не через `PopupWindow`:
@@ -242,12 +270,13 @@ app/src/test/java/.../engine/    юнит-тесты движка
 - трейл свайпа рисуется в `dispatchDraw` поверх клавиш;
 - смена регистра обновляет только текст клавиш, без пересоздания View.
 
-Новая тема — это один `<style>` с восемью атрибутами и одна строка в `Themes.all`.
+Новая XML-тема — это один `<style>` с восемью атрибутами и одна строка в `Themes.all`;
+фото-тема дополнительно задаёт `bgResId`, `ColorPalette` и стиль клавиш.
 
 ## Проверка на другой машине
 
 ```powershell
-.\gradlew.bat testDebugUnitTest    # 70 тестов движка, LLM-слоя, свайпа и тем
+.\gradlew.bat testDebugUnitTest    # 80 тестов движка, LLM-слоя, свайпа и тем
 .\gradlew.bat assembleDebug        # сборка APK
 .\gradlew.bat lintDebug            # статический анализ
 ```

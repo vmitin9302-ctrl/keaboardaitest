@@ -79,7 +79,11 @@ class KeyboardView(
     var clipboardStore: ClipboardStore? = null
 
     private val ui: Context = ContextThemeWrapper(context, theme.styleRes)
-    private val colors: Colors = readColors(ui)
+    private val colors: Colors = readColors(ui, theme)
+    private val keyStyle: KeyStyle = ThemeResolver.keyStyle(context, theme)
+    private val keyRadiusDp: Int = ThemeResolver.keyRadiusDp(context)
+    private val keyOpacity: Float = ThemeResolver.keyOpacity(context, theme)
+    private val liveEffect: LiveEffect = ThemeResolver.liveEffect(context, theme)
 
     private val prefs: SharedPreferences =
         context.getSharedPreferences("keaboard_settings", Context.MODE_PRIVATE)
@@ -139,7 +143,13 @@ class KeyboardView(
 
     init {
         orientation = VERTICAL
-        setBackgroundColor(colors.background)
+        setBackgroundColor(
+            if (theme.hasPhotoBackground || liveEffect != LiveEffect.NONE) {
+                Color.TRANSPARENT
+            } else {
+                colors.background
+            },
+        )
         installTopBar()
         body.orientation = VERTICAL
         addView(body, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -403,9 +413,9 @@ class KeyboardView(
         if (sideSpacerWeight == null && withBackspace) {
             val backspace = makeIconKey(
                 R.drawable.ic_kb_backspace,
-                R.drawable.key_bg_special,
-                colors.text,
-                "Удалить",
+                accent = false,
+                tint = colors.text,
+                description = "Удалить",
             ) { onKey(BACKSPACE) }
             addToRow(row, backspace, SHIFT_WEIGHT)
             keyViews.add(backspace to BACKSPACE)
@@ -446,9 +456,9 @@ class KeyboardView(
 
         val backspace = makeIconKey(
             R.drawable.ic_kb_backspace,
-            R.drawable.key_bg_special,
-            colors.text,
-            "Удалить",
+            accent = false,
+            tint = colors.text,
+            description = "Удалить",
         ) { onKey(BACKSPACE) }
         addToRow(bottom, backspace, 1.4f)
         keyViews.add(backspace to BACKSPACE)
@@ -475,9 +485,9 @@ class KeyboardView(
         }
         val icon = makeIconKey(
             R.drawable.ic_kb_enter,
-            R.drawable.key_bg_accent,
-            colors.onAccent,
-            "Ввод",
+            accent = true,
+            tint = colors.onAccent,
+            description = "Ввод",
         ) { onKey(ENTER) }
         icon.elevation = dp(2).toFloat()
         return icon
@@ -502,9 +512,9 @@ class KeyboardView(
 
         val globe = makeIconKey(
             R.drawable.ic_kb_globe,
-            R.drawable.key_bg_special,
-            colors.text,
-            "Сменить язык",
+            accent = false,
+            tint = colors.text,
+            description = "Сменить язык",
         ) { onKey(GLOBE) }
         addToRow(row, globe, 1.1f)
         keyViews.add(globe to GLOBE)
@@ -538,17 +548,23 @@ class KeyboardView(
         key.isFocusable = false
         key.isSoundEffectsEnabled = false
         key.setTextColor(if (accent) colors.onAccent else colors.text)
-        key.setBackgroundResource(
+        key.background = keyBackground(
             when {
-                accent -> R.drawable.key_bg_accent
-                special -> R.drawable.key_bg_special
-                else -> R.drawable.key_bg
+                accent -> colors.accent
+                special -> colors.special
+                else -> colors.key
             },
         )
         return key
     }
 
-    private fun makeIconKey(icon: Int, background: Int, tint: Int, description: String, onClick: () -> Unit): ImageView {
+    private fun makeIconKey(
+        icon: Int,
+        accent: Boolean,
+        tint: Int,
+        description: String,
+        onClick: () -> Unit,
+    ): ImageView {
         val view = ImageView(ui)
         view.setImageResource(icon)
         view.imageTintList = ColorStateList.valueOf(tint)
@@ -558,7 +574,7 @@ class KeyboardView(
         view.isClickable = true
         view.isFocusable = false
         view.isSoundEffectsEnabled = false
-        view.setBackgroundResource(background)
+        view.background = keyBackground(if (accent) colors.accent else colors.special)
         view.setOnClickListener { onClick() }
         return view
     }
@@ -583,7 +599,7 @@ class KeyboardView(
         space.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         space.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
         space.setTextColor(withAlpha(colors.text, 145))
-        space.setBackgroundResource(R.drawable.key_bg)
+        space.background = keyBackground(colors.key)
         space.isClickable = true
         space.isFocusable = false
         space.isSoundEffectsEnabled = false
@@ -676,10 +692,19 @@ class KeyboardView(
             },
         )
         view.imageTintList = ColorStateList.valueOf(if (active) colors.onAccent else colors.text)
-        view.setBackgroundResource(
-            if (active) R.drawable.key_bg_accent else R.drawable.key_bg_special,
-        )
+        view.background = keyBackground(if (active) colors.accent else colors.special)
     }
+
+    /** Фон клавиши под текущий стиль, скругление и прозрачность. */
+    private fun keyBackground(fill: Int): android.graphics.drawable.Drawable =
+        KeyDrawableFactory.create(
+            context = context,
+            style = keyStyle,
+            radiusDp = keyRadiusDp,
+            opacity = keyOpacity,
+            fillColor = fill,
+            strokeColor = colors.stroke,
+        )
 
     /** Автоповтор удаления: первое нажатие сразу, дальше каждые 55 мс после 380 мс. */
     @SuppressLint("ClickableViewAccessibility")
@@ -909,11 +934,11 @@ class KeyboardView(
 
         val label = previewLabel
         if (label != null) {
-            previewFill.color = colors.key
+            previewFill.color = withAlpha(colors.key, (Color.alpha(colors.key) * keyOpacity).toInt())
             previewStroke.color = withAlpha(colors.text, 48)
             previewStroke.strokeWidth = dp(1).toFloat()
-            canvas.drawRoundRect(previewRect, dp(8).toFloat(), dp(8).toFloat(), previewFill)
-            canvas.drawRoundRect(previewRect, dp(8).toFloat(), dp(8).toFloat(), previewStroke)
+            canvas.drawRoundRect(previewRect, keyRadiusDp.toFloat(), keyRadiusDp.toFloat(), previewFill)
+            canvas.drawRoundRect(previewRect, keyRadiusDp.toFloat(), keyRadiusDp.toFloat(), previewStroke)
 
             previewText.color = colors.text
             previewText.textSize = dp(24).toFloat()
@@ -1146,7 +1171,7 @@ class KeyboardView(
         val row = LinearLayout(ui)
         row.orientation = HORIZONTAL
         row.gravity = Gravity.CENTER_VERTICAL
-        row.setBackgroundResource(R.drawable.key_bg)
+        row.background = keyBackground(colors.key)
         val params = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         params.setMargins(dp(6), dp(2), dp(6), dp(2))
         row.layoutParams = params
@@ -1262,7 +1287,7 @@ class KeyboardView(
         outputView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         outputView.setTextColor(colors.text)
         outputView.setPadding(dp(10), dp(6), dp(10), dp(6))
-        outputView.setBackgroundResource(R.drawable.key_bg)
+        outputView.background = keyBackground(colors.key)
         scroll.addView(outputView)
         body.addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, dp(120)))
         assistantOutputView = outputView
@@ -1357,6 +1382,8 @@ class KeyboardView(
         val accent: Int,
         val onAccent: Int,
         val key: Int,
+        val special: Int,
+        val stroke: Int,
         val trail: Int,
     )
 
@@ -1393,27 +1420,45 @@ class KeyboardView(
         const val GLOBE = "GLOBE"
         const val SYM = "SYM"
 
-        fun readColors(context: Context): Colors {
-            val theme = context.theme
+        fun readColors(context: Context, theme: KeyTheme): Colors {
+            theme.palette?.let { palette ->
+                return Colors(
+                    background = palette.backgroundColor,
+                    text = palette.textColor,
+                    accent = palette.accentColor,
+                    onAccent = palette.onAccentColor,
+                    key = palette.keyColor,
+                    special = palette.specialKeyColor,
+                    stroke = palette.keyStrokeColor,
+                    trail = palette.trailColor,
+                )
+            }
+
+            val themeAttrs = context.theme
 
             fun attr(id: Int, fallback: Int): Int {
                 val value = TypedValue()
-                if (!theme.resolveAttribute(id, value, true)) return fallback
+                if (!themeAttrs.resolveAttribute(id, value, true)) return fallback
                 return when {
                     value.type in TypedValue.TYPE_FIRST_COLOR_INT..TypedValue.TYPE_LAST_COLOR_INT ->
                         value.data
 
-                    value.resourceId != 0 -> context.resources.getColor(value.resourceId, theme)
+                    value.resourceId != 0 -> context.resources.getColor(value.resourceId, themeAttrs)
                     else -> fallback
                 }
             }
 
+            val background = attr(R.attr.kbBackground, Color.LTGRAY)
+            val text = attr(R.attr.kbText, Color.BLACK)
+            val key = attr(R.attr.kbKey, Color.WHITE)
             return Colors(
-                background = attr(R.attr.kbBackground, Color.LTGRAY),
-                text = attr(R.attr.kbText, Color.BLACK),
+                background = background,
+                text = text,
                 accent = attr(R.attr.kbAccent, Color.BLUE),
                 onAccent = attr(R.attr.kbOnAccent, Color.WHITE),
-                key = attr(R.attr.kbKey, Color.WHITE),
+                key = key,
+                special = attr(R.attr.kbKeySpecial, key),
+                stroke = Color.argb(36, Color.red(text), Color.green(text), Color.blue(text)),
                 trail = attr(R.attr.kbTrail, Color.BLUE),
             )
         }
