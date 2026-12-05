@@ -55,6 +55,7 @@ class SecretStore(context: Context) {
 
     fun has(alias: String): Boolean = prefs.contains(alias)
 
+    @Synchronized
     private fun masterKey(): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         val existing = keyStore.getEntry(MASTER_ALIAS, null) as? KeyStore.SecretKeyEntry

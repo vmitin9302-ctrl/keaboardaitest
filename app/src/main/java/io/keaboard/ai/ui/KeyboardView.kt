@@ -38,7 +38,11 @@ object AssistantMode {
  * поэтому новая тема добавляется одним XML-файлом.
  */
 @SuppressLint("ViewConstructor")
-class KeyboardView(context: Context, theme: KeyTheme) : LinearLayout(context) {
+class KeyboardView(
+    context: Context,
+    theme: KeyTheme,
+    initialRussian: Boolean = true,
+) : LinearLayout(context) {
 
     interface Listener {
         fun onCommit(text: String)
@@ -54,6 +58,7 @@ class KeyboardView(context: Context, theme: KeyTheme) : LinearLayout(context) {
         fun onAssistantClose()
         fun onMoveCursor(delta: Int)
         fun onSwipeGesture(sequence: String)
+        fun onStopVoiceInput()
     }
 
     var listener: Listener? = null
@@ -77,7 +82,7 @@ class KeyboardView(context: Context, theme: KeyTheme) : LinearLayout(context) {
     private var shifted = false
     private var capsLock = false
     private var symbolsPage = false
-    private var russian = true
+    private var russian = initialRussian
 
     private var longPressRunnable: Runnable? = null
     private var spaceConsumedByVoice = false
@@ -97,6 +102,7 @@ class KeyboardView(context: Context, theme: KeyTheme) : LinearLayout(context) {
     private val swipeSequence = StringBuilder()
     private var originX = 0f
     private var originY = 0f
+    private var panelOpen = false
 
     private val trailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -117,6 +123,21 @@ class KeyboardView(context: Context, theme: KeyTheme) : LinearLayout(context) {
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         rebuild()
+    }
+
+    override fun onDetachedFromWindow() {
+        longPressRunnable?.let { handler.removeCallbacks(it) }
+        longPressRunnable = null
+        super.onDetachedFromWindow()
+    }
+
+    /** Закрывает открытую панель по системной кнопке «Назад». */
+    fun closePanel(): Boolean {
+        if (!panelOpen) return false
+        listener?.onAssistantClose()
+        rebuild()
+        showHint(null)
+        return true
     }
 
     private fun installTopBar() {
@@ -220,6 +241,9 @@ class KeyboardView(context: Context, theme: KeyTheme) : LinearLayout(context) {
     // --------------------------------------------------------------------- клавиши
 
     fun rebuild() {
+        panelOpen = false
+        longPressRunnable?.let { handler.removeCallbacks(it) }
+        longPressRunnable = null
         body.removeAllViews()
         keyViews.clear()
         letterKeys.clear()
@@ -385,7 +409,12 @@ class KeyboardView(context: Context, theme: KeyTheme) : LinearLayout(context) {
             ENTER -> listener?.onEnter()
 
             else -> {
-                listener?.onCommit(label)
+                val text = if ((shifted || capsLock) && label.length == 1 && label[0].isLetter()) {
+                    label.uppercase()
+                } else {
+                    label
+                }
+                listener?.onCommit(text)
                 if (shifted) {
                     shifted = false
                     capsLock = false
@@ -449,7 +478,11 @@ class KeyboardView(context: Context, theme: KeyTheme) : LinearLayout(context) {
                     if (abs(delta) > dp(CURSOR_START_DP)) {
                         longPressRunnable?.let { handler.removeCallbacks(it) }
                         longPressRunnable = null
-                        spaceConsumedByVoice = false
+                        if (spaceConsumedByVoice) {
+                            // Началось распознавание, но палец поехал — гасим микрофон.
+                            listener?.onStopVoiceInput()
+                            spaceConsumedByVoice = false
+                        }
                         moved = true
                         val steps = (abs(delta) / dp(CURSOR_STEP_DP)).toInt()
                         if (steps != lastSteps) {
@@ -584,6 +617,7 @@ class KeyboardView(context: Context, theme: KeyTheme) : LinearLayout(context) {
     // ------------------------------------------------------------- панель эмодзи
 
     private fun showEmojiPanel() {
+        panelOpen = true
         body.removeAllViews()
         keyViews.clear()
         letterKeys.clear()
@@ -685,6 +719,7 @@ class KeyboardView(context: Context, theme: KeyTheme) : LinearLayout(context) {
     // ------------------------------------------------------------- панель буфера
 
     private fun showClipboardPanel() {
+        panelOpen = true
         body.removeAllViews()
         keyViews.clear()
         letterKeys.clear()
@@ -739,6 +774,7 @@ class KeyboardView(context: Context, theme: KeyTheme) : LinearLayout(context) {
     // ------------------------------------------------------------- помощник LLM
 
     fun showAssistantPanel(preview: String) {
+        panelOpen = true
         body.removeAllViews()
         keyViews.clear()
         letterKeys.clear()

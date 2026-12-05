@@ -80,10 +80,11 @@ class OpenAiCompatibleClient(
                             return@Thread
                         }
                         val delta = SseParser.delta(payload) ?: continue
-                        post { onDelta(delta) }
+                        post { if (!cancelled.get()) onDelta(delta) }
                     }
                 }
-                post { onDone() }
+                if (cancelled.get()) return@Thread
+                post { if (!cancelled.get()) onDone() }
             } catch (e: Exception) {
                 if (!cancelled.get()) {
                     post { onError(e.message ?: "Сеть недоступна") }

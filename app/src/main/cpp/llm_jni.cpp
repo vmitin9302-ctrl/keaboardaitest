@@ -12,6 +12,7 @@
 namespace {
 
 constexpr const char * TAG = "keaboardllm";
+constexpr int kMaxContext = 4096;
 
 struct Session {
     llama_model * model = nullptr;
@@ -137,6 +138,12 @@ void emitPiece(JNIEnv * env, jobject sink, jmethodID emit, const std::string & t
     jstring message = utf8ToJString(env, text);
     env->CallVoidMethod(sink, emit, message);
     env->DeleteLocalRef(message);
+    if (env->ExceptionCheck()) {
+        // Исключение в колбэке (например OOM) нельзя оставлять: следующая JNI-операция
+        // превратит его в фатальную ошибку и убьёт процесс.
+        env->ExceptionClear();
+        g_cancel.store(true);
+    }
 }
 
 }  // namespace
@@ -215,10 +222,22 @@ Java_io_keaboard_ai_llm_local_LlamaBridge_nativeGenerate(
     }
 
     const int requested = std::max(static_cast<int>(max_tokens), 1);
+    const int max_context = std::min(
+        session->n_ctx > 0 ? session->n_ctx : kMaxContext,
+        kMaxContext);
+
+    int budget = max_context - requested - 16;
+    if (budget < 32) budget = 32;
+    if (n_prompt > budget) {
+        // Слишком длинный промпт: оставляем хвост, иначе KV-кэш съест память процесса.
+        tokens.erase(tokens.begin(), tokens.end() - budget);
+    }
+    const int prompt_tokens = static_cast<int>(tokens.size());
+
     llama_context_params context_params = llama_context_default_params();
     context_params.n_ctx = static_cast<uint32_t>(
-        std::max(session->n_ctx, n_prompt + requested + 16));
-    context_params.n_batch = static_cast<uint32_t>(std::max(n_prompt, 256));
+        std::max(1024, std::min(max_context, prompt_tokens + requested + 16)));
+    context_params.n_batch = static_cast<uint32_t>(std::max(prompt_tokens, 64));
     context_params.n_threads = session->n_threads;
     context_params.n_threads_batch = session->n_threads;
 
@@ -237,12 +256,12 @@ Java_io_keaboard_ai_llm_local_LlamaBridge_nativeGenerate(
     llama_batch_ext * batch = llama_batch_ext_init(ctx);
 
     llama_batch_ext_clear(batch);
-    for (size_t i = 0; i < tokens.size(); ++i) {
+    for (int i = 0; i < prompt_tokens; ++i) {
         const int32_t index = llama_batch_ext_add_token(batch, 0, tokens[i]);
         const llama_pos position = static_cast<llama_pos>(i);
         llama_batch_ext_set_pos(batch, index, &position);
     }
-    llama_batch_ext_set_output_logits(batch, static_cast<int32_t>(tokens.size()) - 1, true);
+    llama_batch_ext_set_output_logits(batch, prompt_tokens - 1, true);
 
     if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) {
         logError("failed to eval prompt");
@@ -252,7 +271,7 @@ Java_io_keaboard_ai_llm_local_LlamaBridge_nativeGenerate(
         return;
     }
 
-    llama_pos position = static_cast<llama_pos>(tokens.size());
+    llama_pos position = static_cast<llama_pos>(prompt_tokens);
     std::string pending;
 
     for (int generated = 0; generated < requested && !g_cancel.load(); ++generated) {
@@ -286,4 +305,5 @@ Java_io_keaboard_ai_llm_local_LlamaBridge_nativeGenerate(
     llama_batch_ext_free(batch);
     llama_sampler_free(sampler);
     llama_free(ctx);
+    env->DeleteLocalRef(sinkClass);
 }

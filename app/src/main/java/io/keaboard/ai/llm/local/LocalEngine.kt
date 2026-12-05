@@ -93,6 +93,7 @@ class LocalEngine(context: Context) {
 
     fun unload() {
         generation.incrementAndGet()
+        LlamaBridge.nativeCancel()
         executor.execute {
             releaseNow()
         }

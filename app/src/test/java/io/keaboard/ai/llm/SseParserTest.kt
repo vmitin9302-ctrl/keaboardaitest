@@ -45,6 +45,17 @@ class SseParserTest {
     }
 
     @Test
+    fun nullContentIsIgnored() {
+        // Провайдеры шлют "content": null в первом и последнем чанке.
+        assertNull(SseParser.delta("""{"choices":[{"delta":{"role":"assistant","content":null}}]}"""))
+    }
+
+    @Test
+    fun nullErrorIsIgnored() {
+        assertNull(SseParser.errorMessage("""{"error":null}"""))
+    }
+
+    @Test
     fun readsProviderErrorMessage() {
         assertEquals("bad key", SseParser.errorMessage("""{"error":{"message":"bad key"}}"""))
         assertNull(SseParser.errorMessage("""{"choices":[]}"""))

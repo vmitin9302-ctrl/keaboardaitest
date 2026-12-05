@@ -59,6 +59,11 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     private var dictionariesLoading = false
     private var speechRecognizer: SpeechRecognizer? = null
     private var appliedThemeId: String? = null
+    private var sensitiveInput = false
+    private var clipboardListener: ClipboardManager.OnPrimaryClipChangedListener? = null
+    private var assistantSource: String? = null
+    private var assistantReplace = false
+    private var assistantOpen = false
 
     private val settingsPrefs by lazy {
         getSharedPreferences("keaboard_settings", Context.MODE_PRIVATE)
@@ -72,7 +77,9 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         localEngine = LocalEngine(this)
         prepareBundledModelIfNeeded()
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.addPrimaryClipChangedListener { captureClipboard() }
+        val listener = ClipboardManager.OnPrimaryClipChangedListener { captureClipboard() }
+        clipboardListener = listener
+        clipboard.addPrimaryClipChangedListener(listener)
         loadDictionaries()
     }
 
@@ -86,6 +93,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     }
 
     private fun loadDictionaries() {
+        if (lexicons.containsKey(Dictionaries.RU) && lexicons.containsKey(Dictionaries.EN)) return
         if (dictionariesLoading) return
         dictionariesLoading = true
         Thread {
@@ -116,7 +124,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
             this,
             settingsPrefs.getString(Themes.PREF_THEME, Themes.AUTO),
         )
-        val view = KeyboardView(this, theme)
+        val view = KeyboardView(this, theme, russian)
         view.listener = this
         view.clipboardStore = clipboardStore
         keyboardView = view
@@ -126,6 +134,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        sensitiveInput = isSensitiveInput(info)
         val theme = ThemeResolver.resolve(
             this,
             settingsPrefs.getString(Themes.PREF_THEME, Themes.AUTO),
@@ -135,6 +144,34 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         }
         keyboardView?.rebuild()
         updateSuggestions()
+    }
+
+    /** Пароли и поля с запретом обучения: не учим слова, не подсказываем, не пишем в буфер. */
+    private fun isSensitiveInput(info: EditorInfo?): Boolean {
+        if (info == null) return false
+        val isText = info.inputType and EditorInfo.TYPE_MASK_CLASS == EditorInfo.TYPE_CLASS_TEXT
+        val variation = info.inputType and EditorInfo.TYPE_MASK_VARIATION
+        val password = isText && (
+            variation == EditorInfo.TYPE_TEXT_VARIATION_PASSWORD ||
+                variation == EditorInfo.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                variation == EditorInfo.TYPE_TEXT_VARIATION_WEB_PASSWORD
+            )
+        val noLearning = info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
+        return password || noLearning
+    }
+
+    override fun onFinishInputView(finishingInput: Boolean) {
+        super.onFinishInputView(finishingInput)
+        stopVoice()
+        onAssistantClose()
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK && keyboardView?.closePanel() == true) {
+            onAssistantClose()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onUpdateSelection(
@@ -160,6 +197,9 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     override fun onDestroy() {
         stopVoice()
         onAssistantClose()
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboardListener?.let { clipboard.removePrimaryClipChangedListener(it) }
+        clipboardListener = null
         if (::localEngine.isInitialized) localEngine.unload()
         super.onDestroy()
     }
@@ -182,7 +222,17 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         if (!selected.isNullOrEmpty()) {
             connection.commitText("", 1)
         } else {
-            connection.deleteSurroundingText(1, 0)
+            // Эмодзи занимает два Char: иначе останется битый суррогат.
+            val before = connection.getTextBeforeCursor(2, 0)?.toString().orEmpty()
+            val count = if (before.length == 2 &&
+                Character.isHighSurrogate(before[0]) &&
+                Character.isLowSurrogate(before[1])
+            ) {
+                2
+            } else {
+                1
+            }
+            connection.deleteSurroundingText(count, 0)
         }
         updateSuggestions()
     }
@@ -204,7 +254,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
             connection.deleteSurroundingText(current.length, 0)
         }
         connection.commitText(word, 1)
-        personal.recordWord(word)
+        if (!sensitiveInput) personal.recordWord(word)
         updateSuggestions()
     }
 
@@ -242,6 +292,9 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
 
     override fun onOpenAssistant() {
         llmClient?.cancel()
+        localEngine.cancel()
+        assistantOpen = true
+        assistantSource = null
         keyboardView?.showAssistantPanel(sourceText().take(160))
     }
 
@@ -269,6 +322,8 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         llmClient?.cancel()
         localEngine.cancel()
         view.assistantClear()
+        assistantSource = text
+        assistantReplace = mode != AssistantMode.CONTINUE
 
         if (providerSettings.localEnabled) {
             generateLocally(view, instruction, text)
@@ -330,7 +385,20 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     override fun onAssistantInsert() {
         val text = keyboardView?.assistantText()?.trim().orEmpty()
         if (text.isEmpty()) return
-        currentInputConnection?.commitText(text, 1)
+        val connection = currentInputConnection
+        if (connection != null) {
+            val source = assistantSource
+            if (assistantReplace && !source.isNullOrEmpty()) {
+                // «Переписать»/«Перевести» заменяют исходный фрагмент, а не дописывают после него.
+                val before = connection.getTextBeforeCursor(source.length, 0)?.toString()
+                if (before == source) {
+                    connection.deleteSurroundingText(source.length, 0)
+                }
+            }
+            connection.commitText(text, 1)
+        }
+        assistantSource = null
+        onAssistantClose()
         keyboardView?.rebuild()
         updateSuggestions()
     }
@@ -339,20 +407,29 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         llmClient?.cancel()
         llmClient = null
         if (::localEngine.isInitialized) localEngine.cancel()
+        assistantOpen = false
     }
 
-    /** Выделенный текст, иначе — всё, что набрано до курсора (до 200 символов). */
+    override fun onStopVoiceInput() {
+        stopVoice()
+    }
+
+    /** Выделенный текст или всё до курсора, но не больше лимита: длинный промпт = OOM. */
     private fun sourceText(): String {
         val connection = currentInputConnection ?: return ""
         val selected = connection.getSelectedText(0)?.toString()
-        if (!selected.isNullOrBlank()) return selected.trim()
-        return connection.getTextBeforeCursor(200, 0)?.toString().orEmpty().trim()
+        if (!selected.isNullOrBlank()) return selected.trim().take(MAX_SOURCE_CHARS)
+        return connection.getTextBeforeCursor(MAX_SOURCE_CHARS, 0)?.toString().orEmpty().trim()
     }
 
     // -------------------------------------------------------------- подсказки
 
     private fun updateSuggestions() {
         val view = keyboardView ?: return
+        if (sensitiveInput) {
+            view.setSuggestions(emptyList())
+            return
+        }
         val connection = currentInputConnection
         if (connection == null) {
             view.setSuggestions(emptyList())
@@ -383,7 +460,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         val current = before.takeLastWhile { isWordChar(it) }
         val previous = before.dropLastWhile { isWordChar(it) }.trimEnd().takeLastWhile { isWordChar(it) }
 
-        if (current.isNotEmpty()) {
+        if (current.isNotEmpty() && !sensitiveInput) {
             val fixed = corrector()?.correct(current, personal)
             if (fixed != null && !fixed.equals(current, ignoreCase = true)) {
                 connection.deleteSurroundingText(current.length, 0)
@@ -410,6 +487,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     // -------------------------------------------------------------- буфер обмена
 
     private fun captureClipboard() {
+        if (sensitiveInput) return
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val clip = clipboard.primaryClip ?: return
         if (clip.itemCount == 0) return
@@ -482,5 +560,6 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     private companion object {
         const val SUGGESTION_LIMIT = 3
         const val LOCAL_MAX_TOKENS = 160
+        const val MAX_SOURCE_CHARS = 1500
     }
 }

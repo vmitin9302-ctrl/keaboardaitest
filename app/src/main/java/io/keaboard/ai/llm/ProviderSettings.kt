@@ -15,7 +15,15 @@ class ProviderSettings(context: Context) {
 
     var baseUrl: String
         get() = prefs.getString(KEY_BASE_URL, null) ?: DEFAULT_BASE_URL
-        set(value) = prefs.edit().putString(KEY_BASE_URL, value.trim()).apply()
+        set(value) {
+            val normalized = value.trim()
+            val safe = when {
+                normalized.isEmpty() -> DEFAULT_BASE_URL
+                normalized.startsWith("https://") || normalized.startsWith("http://") -> normalized
+                else -> DEFAULT_BASE_URL
+            }
+            prefs.edit().putString(KEY_BASE_URL, safe).apply()
+        }
 
     var model: String
         get() = prefs.getString(KEY_MODEL, null) ?: DEFAULT_MODEL
@@ -32,9 +40,10 @@ class ProviderSettings(context: Context) {
             }
         }
 
-    fun hasApiKey(): Boolean = secrets.has(ALIAS_API_KEY)
+    /** Проверяем не «файл с ключом есть», а что ключ реально расшифровывается. */
+    fun hasApiKey(): Boolean = apiKey.isNotBlank()
 
-    fun isConfigured(): Boolean = hasApiKey() && baseUrl.isNotBlank() && model.isNotBlank()
+    fun isConfigured(): Boolean = hasApiKey() && model.isNotBlank()
 
     /** Отвечать локальной моделью вместо облака. */
     var localEnabled: Boolean

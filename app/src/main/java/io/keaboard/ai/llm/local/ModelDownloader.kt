@@ -62,6 +62,11 @@ class ModelDownloader(context: Context) {
                 connection.setRequestProperty("User-Agent", "KeaboardAI/1.0")
                 connection.connect()
 
+                val status = connection.responseCode
+                if (status !in 200..299) {
+                    throw IllegalStateException("HTTP $status")
+                }
+
                 val total = connection.contentLengthLong
                 var downloaded = 0L
                 try {

@@ -30,6 +30,9 @@ object SseParser {
             if (choices.length() == 0) return null
             val choice = choices.optJSONObject(0) ?: return null
             val delta = choice.optJSONObject("delta") ?: return null
+            // Провайдеры шлют "content": null в первом и последнем чанке;
+            // optString вернул бы строку "null" и она попала бы в ответ.
+            if (delta.isNull("content")) return null
             val content = delta.optString("content", "")
             content.ifEmpty { null }
         } catch (e: Exception) {
@@ -41,8 +44,10 @@ object SseParser {
     fun errorMessage(payload: String): String? {
         return try {
             val json = org.json.JSONObject(payload)
+            if (json.isNull("error")) return null
             val error = json.optJSONObject("error") ?: return null
-            error.optString("message", "").ifEmpty { "Ошибка провайдера" }
+            val message = if (error.isNull("message")) "" else error.optString("message", "")
+            message.ifEmpty { "Ошибка провайдера" }
         } catch (e: Exception) {
             null
         }
