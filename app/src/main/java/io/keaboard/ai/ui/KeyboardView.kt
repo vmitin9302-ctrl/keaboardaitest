@@ -3,10 +3,12 @@ package io.keaboard.ai.ui
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
@@ -17,6 +19,7 @@ import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -33,9 +36,12 @@ object AssistantMode {
 }
 
 /**
- * Клавиатура целиком строится программно, но оформление берётся из темы:
- * цвета — атрибуты стиля, фон клавиш — ripple-drawable. Код не знает палитру,
- * поэтому новая тема добавляется одним XML-файлом.
+ * Клавиатура строится программно, оформление берётся из темы (атрибуты `kb*` и
+ * drawable-фоны). Иконки — монохромные векторы, красятся через imageTintList,
+ * поэтому одна и та же графика работает во всех палитрах.
+ *
+ * Превью нажатия рисуется на холсте, а не через PopupWindow: у IME отдельное окно,
+ * и всплывающее окно поверх него ведёт себя непредсказуемо (фокус, мигание, позиция).
  */
 @SuppressLint("ViewConstructor")
 class KeyboardView(
@@ -64,7 +70,6 @@ class KeyboardView(
     var listener: Listener? = null
     var clipboardStore: ClipboardStore? = null
 
-    /** Отдельный контекст с темой: из него читаются атрибуты и drawable. */
     private val ui: Context = ContextThemeWrapper(context, theme.styleRes)
     private val colors: Colors = readColors(ui)
 
@@ -93,7 +98,9 @@ class KeyboardView(
 
     private val keyViews = ArrayList<Pair<View, String>>()
     private val letterKeys = ArrayList<Pair<TextView, String>>()
-    private var shiftKey: TextView? = null
+    private var shiftKey: ImageView? = null
+
+    private var panelOpen = false
 
     private var swipeStartX = 0f
     private var swipeStartY = 0f
@@ -102,7 +109,9 @@ class KeyboardView(
     private val swipeSequence = StringBuilder()
     private var originX = 0f
     private var originY = 0f
-    private var panelOpen = false
+
+    private var previewLabel: String? = null
+    private val previewRect = RectF()
 
     private val trailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -110,6 +119,12 @@ class KeyboardView(
         strokeJoin = Paint.Join.ROUND
     }
     private val trailPath = Path()
+    private val previewFill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val previewStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val previewText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+    }
 
     init {
         orientation = VERTICAL
@@ -126,8 +141,9 @@ class KeyboardView(
     }
 
     override fun onDetachedFromWindow() {
-        longPressRunnable?.let { handler.removeCallbacks(it) }
-        longPressRunnable = null
+        cancelPendingLongPress()
+        panelOpen = false
+        previewLabel = null
         super.onDetachedFromWindow()
     }
 
@@ -140,14 +156,23 @@ class KeyboardView(
         return true
     }
 
+    // ---------------------------------------------------------------- верхняя панель
+
     private fun installTopBar() {
         topBar?.let { removeView(it) }
-        val bar = buildTopBar()
-        topBar = bar
-        addView(bar, 0, LayoutParams(LayoutParams.MATCH_PARENT, dp(44)))
-    }
+        val wrapper = LinearLayout(ui)
+        wrapper.orientation = VERTICAL
 
-    // ---------------------------------------------------------------- верхняя панель
+        val bar = buildTopBar()
+        wrapper.addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, dp(BAR_HEIGHT_DP)))
+
+        val divider = View(ui)
+        divider.setBackgroundColor(withAlpha(colors.text, 24))
+        wrapper.addView(divider, LayoutParams(LayoutParams.MATCH_PARENT, 1))
+
+        topBar = wrapper
+        addView(wrapper, 0, LayoutParams(LayoutParams.MATCH_PARENT, dp(BAR_HEIGHT_DP) + 1))
+    }
 
     private fun buildTopBar(): View {
         val bar = LinearLayout(ui)
@@ -155,28 +180,29 @@ class KeyboardView(
         bar.gravity = Gravity.CENTER_VERTICAL
         bar.setPadding(dp(4), 0, dp(4), 0)
 
-        bar.addView(topChip("📋") { showClipboardPanel() }, chipParams())
-        bar.addView(topChip("😊") { showEmojiPanel() }, chipParams())
-        bar.addView(topChip("✨") { listener?.onOpenAssistant() }, chipParams())
+        bar.addView(iconChip(R.drawable.ic_kb_clipboard, "Буфер обмена") { showClipboardPanel() }, chipParams())
+        bar.addView(iconChip(R.drawable.ic_kb_emoji, "Эмодзи") { showEmojiPanel() }, chipParams())
+        bar.addView(iconChip(R.drawable.ic_kb_sparkles, "Помощник") { listener?.onOpenAssistant() }, chipParams())
 
         suggestionRow.orientation = HORIZONTAL
         suggestionRow.gravity = Gravity.CENTER_VERTICAL
         bar.addView(suggestionRow, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         renderSuggestions()
 
-        bar.addView(topChip("🎤") { listener?.onStartVoiceInput() }, chipParams())
-        bar.addView(topChip("⚙") { listener?.onOpenSettings() }, chipParams())
+        bar.addView(iconChip(R.drawable.ic_kb_mic, "Голосовой ввод") { listener?.onStartVoiceInput() }, chipParams())
+        bar.addView(iconChip(R.drawable.ic_kb_settings, "Настройки") { listener?.onOpenSettings() }, chipParams())
         return bar
     }
 
-    private fun chipParams(): LayoutParams = LayoutParams(dp(36), dp(30))
+    private fun chipParams(): LayoutParams = LayoutParams(dp(38), dp(34))
 
-    private fun topChip(label: String, onClick: () -> Unit): TextView {
-        val view = TextView(ui)
-        view.text = label
-        view.gravity = Gravity.CENTER
-        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-        view.setTextColor(colors.text)
+    private fun iconChip(icon: Int, description: String, onClick: () -> Unit): ImageView {
+        val view = ImageView(ui)
+        view.setImageResource(icon)
+        view.imageTintList = ColorStateList.valueOf(colors.text)
+        view.scaleType = ImageView.ScaleType.CENTER_INSIDE
+        view.setPadding(dp(9), dp(9), dp(9), dp(9))
+        view.contentDescription = description
         view.isClickable = true
         view.isFocusable = false
         view.setOnClickListener { onClick() }
@@ -210,9 +236,9 @@ class KeyboardView(
         if (transient != null || suggestions.isEmpty()) {
             val hint = TextView(ui)
             hint.text = transient ?: DEFAULT_HINT
-            hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             hint.setTextColor(colors.text)
-            hint.alpha = 0.75f
+            hint.alpha = 0.7f
             hint.isSingleLine = true
             hint.ellipsize = TextUtils.TruncateAt.END
             hint.setPadding(dp(8), 0, dp(8), 0)
@@ -224,11 +250,18 @@ class KeyboardView(
             return
         }
 
-        suggestions.take(3).forEach { word ->
+        suggestions.take(3).forEachIndexed { index, word ->
+            if (index > 0) {
+                val divider = View(ui)
+                divider.setBackgroundColor(withAlpha(colors.text, 40))
+                val params = LayoutParams(1, dp(18))
+                params.gravity = Gravity.CENTER_VERTICAL
+                suggestionRow.addView(divider, params)
+            }
             val chip = TextView(ui)
             chip.text = word
             chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            chip.setTextColor(colors.accent)
+            chip.setTextColor(if (index == 0) colors.accent else colors.text)
             chip.gravity = Gravity.CENTER
             chip.isSingleLine = true
             chip.ellipsize = TextUtils.TruncateAt.END
@@ -242,18 +275,22 @@ class KeyboardView(
 
     fun rebuild() {
         panelOpen = false
-        longPressRunnable?.let { handler.removeCallbacks(it) }
-        longPressRunnable = null
+        cancelPendingLongPress()
         body.removeAllViews()
         keyViews.clear()
         letterKeys.clear()
         shiftKey = null
+        previewLabel = null
+        invalidate()
 
         if (prefs.getBoolean(PREF_NUMBER_ROW, false) && !symbolsPage) {
-            addKeyRow(
-                body,
-                KeyboardLayouts.NUMBERS.map { KeySpec(it, special = true) },
-            )
+            val row = newRow(body, NUMBER_ROW_HEIGHT_DP)
+            KeyboardLayouts.NUMBERS.forEach { label ->
+                val key = makeTextKey(label, special = true, accent = false, sizeSp = 17f)
+                addToRow(row, key, 1f)
+                keyViews.add(key to label)
+                key.setOnClickListener { onKey(label) }
+            }
         }
 
         val rows: List<List<String>> = when {
@@ -261,110 +298,175 @@ class KeyboardView(
             russian -> KeyboardLayouts.RU
             else -> KeyboardLayouts.EN
         }
-        rows.forEach { addLetterRow(body, it) }
+
+        addLetterRow(body, rows[0])
+        addLetterRow(body, rows[1], sideSpacerWeight = 0.5f)
+        addLetterRow(body, rows[2], withShift = !symbolsPage, withBackspace = true)
         addBottomRow()
     }
 
-    private fun addLetterRow(container: LinearLayout, letters: List<String>) {
-        val row = newRow(container)
-        val upper = shifted || capsLock
-        letters.forEach { base ->
-            val key = makeKey(KeySpec(if (upper) base.uppercase() else base))
-            addToRow(row, key)
-            keyViews.add(key to base)
-            letterKeys.add(key to base)
-            key.setOnClickListener { onKey(base) }
-        }
+    private fun newRow(container: LinearLayout, heightDp: Int = KEY_HEIGHT_DP): LinearLayout {
+        val row = LinearLayout(ui)
+        row.orientation = HORIZONTAL
+        val params = LayoutParams(LayoutParams.MATCH_PARENT, dp(heightDp))
+        params.topMargin = dp(ROW_GAP_DP)
+        container.addView(row, params)
+        return row
     }
 
-    private fun addKeyRow(container: LinearLayout, keys: List<KeySpec>) {
+    private fun addToRow(row: LinearLayout, key: View, weight: Float) {
+        val params = LayoutParams(0, LayoutParams.MATCH_PARENT, weight)
+        params.setMargins(dp(KEY_MARGIN_DP), 0, dp(KEY_MARGIN_DP), 0)
+        key.layoutParams = params
+        row.addView(key)
+    }
+
+    private fun addLetterRow(
+        container: LinearLayout,
+        letters: List<String>,
+        sideSpacerWeight: Float? = null,
+        withShift: Boolean = false,
+        withBackspace: Boolean = false,
+    ) {
         val row = newRow(container)
-        keys.forEach { spec ->
-            val key = makeKey(spec)
-            addToRow(row, key)
-            keyViews.add(key to spec.label)
-            key.setOnClickListener { onKey(spec.label) }
+        val upper = shifted || capsLock
+
+        if (sideSpacerWeight != null) {
+            addToRow(row, View(ui), sideSpacerWeight)
+        } else if (withShift) {
+            val shift = makeShiftKey()
+            addToRow(row, shift, SHIFT_WEIGHT)
+            shiftKey = shift
+        }
+
+        letters.forEach { base ->
+            val key = makeTextKey(if (upper) base.uppercase() else base, special = false, accent = false, sizeSp = 19f)
+            addToRow(row, key, 1f)
+            keyViews.add(key to base)
+            letterKeys.add(key to base)
+            attachPreview(key, base)
+            key.setOnClickListener { onKey(base) }
+        }
+
+        if (sideSpacerWeight == null && withBackspace) {
+            val backspace = makeIconKey(
+                R.drawable.ic_kb_backspace,
+                R.drawable.key_bg_special,
+                colors.text,
+                "Удалить",
+            ) { onKey(BACKSPACE) }
+            addToRow(row, backspace, SHIFT_WEIGHT)
+            keyViews.add(backspace to BACKSPACE)
         }
     }
 
     private fun addBottomRow() {
         val row = newRow(body)
-        val specs = listOf(
-            KeySpec(SHIFT, special = true, active = shifted || capsLock),
-            KeySpec(GLOBE, special = true),
-            KeySpec(SYM, special = true),
-            KeySpec(",", special = false),
-            KeySpec(SPACE, special = true),
-            KeySpec(".", special = false),
-            KeySpec(BACKSPACE, special = true),
-            KeySpec(ENTER, special = true, accent = true),
-        )
-        val weights = listOf(1f, 1f, 1.1f, 1f, 3.4f, 1f, 1.1f, 1.2f)
 
-        specs.forEachIndexed { index, spec ->
-            val key = makeKey(spec)
-            val params = LayoutParams(0, LayoutParams.MATCH_PARENT, weights[index])
-            params.setMargins(dp(2), 0, dp(2), 0)
-            key.layoutParams = params
-            row.addView(key)
-            keyViews.add(key to spec.label)
-            if (spec.label == SPACE) {
-                attachSpaceGesture(key)
-            } else {
-                key.setOnClickListener { onKey(spec.label) }
-            }
-            if (spec.label == SHIFT) shiftKey = key
-        }
+        val sym = makeTextKey(displayLabel(SYM), special = true, accent = false, sizeSp = 14f)
+        addToRow(row, sym, 1.4f)
+        keyViews.add(sym to SYM)
+        sym.setOnClickListener { onKey(SYM) }
+
+        val comma = makeTextKey(",", special = true, accent = false, sizeSp = 18f)
+        addToRow(row, comma, 1f)
+        keyViews.add(comma to ",")
+        comma.setOnClickListener { onKey(",") }
+
+        val globe = makeIconKey(
+            R.drawable.ic_kb_globe,
+            R.drawable.key_bg_special,
+            colors.text,
+            "Сменить язык",
+        ) { onKey(GLOBE) }
+        addToRow(row, globe, 1.1f)
+        keyViews.add(globe to GLOBE)
+
+        val space = makeSpaceKey()
+        addToRow(row, space, 4.3f)
+        keyViews.add(space to SPACE)
+        attachSpaceGesture(space)
+
+        val dot = makeTextKey(".", special = true, accent = false, sizeSp = 18f)
+        addToRow(row, dot, 1f)
+        keyViews.add(dot to ".")
+        dot.setOnClickListener { onKey(".") }
+
+        val enter = makeIconKey(
+            R.drawable.ic_kb_enter,
+            R.drawable.key_bg_accent,
+            colors.onAccent,
+            "Ввод",
+        ) { onKey(ENTER) }
+        enter.elevation = dp(2).toFloat()
+        addToRow(row, enter, 1.5f)
+        keyViews.add(enter to ENTER)
     }
 
-    private fun newRow(container: LinearLayout): LinearLayout {
-        val row = LinearLayout(ui)
-        row.orientation = HORIZONTAL
-        val params = LayoutParams(LayoutParams.MATCH_PARENT, dp(KEY_HEIGHT_DP))
-        params.topMargin = dp(4)
-        container.addView(row, params)
-        return row
-    }
-
-    private fun addToRow(row: LinearLayout, key: View) {
-        val params = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
-        params.setMargins(dp(2), 0, dp(2), 0)
-        key.layoutParams = params
-        row.addView(key)
-    }
-
-    private fun makeKey(spec: KeySpec): TextView {
+    private fun makeTextKey(label: String, special: Boolean, accent: Boolean, sizeSp: Float): TextView {
         val key = TextView(ui)
-        key.text = displayLabel(spec.label)
+        key.text = label
         key.gravity = Gravity.CENTER
-        key.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (spec.label.length > 2) 12f else 18f)
-        key.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        key.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
+        key.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
         key.isClickable = true
         key.isFocusable = false
         key.isSoundEffectsEnabled = false
-
-        val accent = spec.accent || spec.active
         key.setTextColor(if (accent) colors.onAccent else colors.text)
         key.setBackgroundResource(
             when {
                 accent -> R.drawable.key_bg_accent
-                spec.special -> R.drawable.key_bg_special
+                special -> R.drawable.key_bg_special
                 else -> R.drawable.key_bg
             },
         )
-        if (spec.accent) key.elevation = dp(2).toFloat()
         return key
     }
 
-    private data class KeySpec(
-        val label: String,
-        val special: Boolean = false,
-        val active: Boolean = false,
-        val accent: Boolean = false,
-    )
+    private fun makeIconKey(icon: Int, background: Int, tint: Int, description: String, onClick: () -> Unit): ImageView {
+        val view = ImageView(ui)
+        view.setImageResource(icon)
+        view.imageTintList = ColorStateList.valueOf(tint)
+        view.scaleType = ImageView.ScaleType.CENTER_INSIDE
+        view.setPadding(dp(12), dp(12), dp(12), dp(12))
+        view.contentDescription = description
+        view.isClickable = true
+        view.isFocusable = false
+        view.isSoundEffectsEnabled = false
+        view.setBackgroundResource(background)
+        view.setOnClickListener { onClick() }
+        return view
+    }
+
+    private fun makeShiftKey(): ImageView {
+        val view = ImageView(ui)
+        view.scaleType = ImageView.ScaleType.CENTER_INSIDE
+        view.setPadding(dp(12), dp(12), dp(12), dp(12))
+        view.contentDescription = "Регистр"
+        view.isClickable = true
+        view.isFocusable = false
+        view.isSoundEffectsEnabled = false
+        view.setOnClickListener { onKey(SHIFT) }
+        updateShiftAppearance(view)
+        return view
+    }
+
+    private fun makeSpaceKey(): TextView {
+        val space = TextView(ui)
+        space.text = if (russian) "Русский" else "English"
+        space.gravity = Gravity.CENTER
+        space.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        space.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        space.setTextColor(withAlpha(colors.text, 145))
+        space.setBackgroundResource(R.drawable.key_bg)
+        space.isClickable = true
+        space.isFocusable = false
+        space.isSoundEffectsEnabled = false
+        return space
+    }
 
     private fun displayLabel(label: String): String = when (label) {
-        SPACE -> "пробел"
+        SPACE -> if (russian) "Русский" else "English"
         GLOBE -> if (russian) "EN" else "RU"
         SHIFT -> if (capsLock) "⇪" else "⇧"
         SYM -> if (symbolsPage) "АБВ" else "?123"
@@ -430,17 +532,71 @@ class KeyboardView(
         letterKeys.forEach { (view, base) ->
             view.text = if (upper) base.uppercase() else base
         }
-        updateShiftKey()
+        shiftKey?.let { updateShiftAppearance(it) }
     }
 
-    private fun updateShiftKey() {
-        val key = shiftKey ?: return
+    private fun updateShiftAppearance(view: ImageView) {
         val active = shifted || capsLock
-        key.text = if (capsLock) "⇪" else "⇧"
-        key.setTextColor(if (active) colors.onAccent else colors.text)
-        key.setBackgroundResource(
+        view.setImageResource(
+            when {
+                capsLock -> R.drawable.ic_kb_caps
+                shifted -> R.drawable.ic_kb_shift_filled
+                else -> R.drawable.ic_kb_shift
+            },
+        )
+        view.imageTintList = ColorStateList.valueOf(if (active) colors.onAccent else colors.text)
+        view.setBackgroundResource(
             if (active) R.drawable.key_bg_accent else R.drawable.key_bg_special,
         )
+    }
+
+    // ------------------------------------------------------------ превью нажатия
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachPreview(key: View, base: String) {
+        key.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    showPreview(view, if (shifted || capsLock) base.uppercase() else base)
+                    false
+                }
+
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    hidePreview()
+                    false
+                }
+
+                else -> false
+            }
+        }
+    }
+
+    private fun showPreview(key: View, label: String) {
+        val keyLocation = IntArray(2)
+        key.getLocationOnScreen(keyLocation)
+        val myLocation = IntArray(2)
+        getLocationOnScreen(myLocation)
+
+        val centerX = keyLocation[0] - myLocation[0] + key.width / 2f
+        val topY = (keyLocation[1] - myLocation[1] - dp(PREVIEW_SIZE_DP) - dp(4)).toFloat()
+        val half = dp(PREVIEW_SIZE_DP) / 2f
+
+        previewRect.set(centerX - half, topY, centerX + half, topY + dp(PREVIEW_SIZE_DP).toFloat())
+        previewLabel = label
+        invalidate()
+    }
+
+    private fun hidePreview() {
+        if (previewLabel == null) return
+        previewLabel = null
+        invalidate()
+    }
+
+    // ------------------------------------------------------------- жесты пробела
+
+    private fun cancelPendingLongPress() {
+        longPressRunnable?.let { handler.removeCallbacks(it) }
+        longPressRunnable = null
     }
 
     /**
@@ -464,6 +620,7 @@ class KeyboardView(
                     moved = false
                     lastSteps = 0
                     downX = event.rawX
+                    cancelPendingLongPress()
                     longPressRunnable = Runnable {
                         spaceConsumedByVoice = true
                         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -476,8 +633,7 @@ class KeyboardView(
                 MotionEvent.ACTION_MOVE -> {
                     val delta = event.rawX - downX
                     if (abs(delta) > dp(CURSOR_START_DP)) {
-                        longPressRunnable?.let { handler.removeCallbacks(it) }
-                        longPressRunnable = null
+                        cancelPendingLongPress()
                         if (spaceConsumedByVoice) {
                             // Началось распознавание, но палец поехал — гасим микрофон.
                             listener?.onStopVoiceInput()
@@ -496,8 +652,7 @@ class KeyboardView(
                 }
 
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    longPressRunnable?.let { handler.removeCallbacks(it) }
-                    longPressRunnable = null
+                    cancelPendingLongPress()
                     view.isPressed = false
                     if (event.actionMasked == MotionEvent.ACTION_UP && !moved && !spaceConsumedByVoice) {
                         listener?.onCommit(" ")
@@ -535,6 +690,7 @@ class KeyboardView(
                     val threshold = dp(SWIPE_START_DP).toFloat()
                     if (dx > threshold || dy > threshold) {
                         swipeActive = true
+                        hidePreview()
                         addSwipePoint(event)
                         return true
                     }
@@ -566,10 +722,25 @@ class KeyboardView(
 
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
+
         if (swipeActive && !trailPath.isEmpty) {
             trailPaint.strokeWidth = dp(4).toFloat()
             trailPaint.color = colors.trail
             canvas.drawPath(trailPath, trailPaint)
+        }
+
+        val label = previewLabel
+        if (label != null) {
+            previewFill.color = colors.key
+            previewStroke.color = withAlpha(colors.text, 48)
+            previewStroke.strokeWidth = dp(1).toFloat()
+            canvas.drawRoundRect(previewRect, dp(8).toFloat(), dp(8).toFloat(), previewFill)
+            canvas.drawRoundRect(previewRect, dp(8).toFloat(), dp(8).toFloat(), previewStroke)
+
+            previewText.color = colors.text
+            previewText.textSize = dp(24).toFloat()
+            val baseline = previewRect.centerY() - (previewText.descent() + previewText.ascent()) / 2f
+            canvas.drawText(label, previewRect.centerX(), baseline, previewText)
         }
     }
 
@@ -654,10 +825,23 @@ class KeyboardView(
         label.setTextColor(colors.text)
         header.addView(label, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
 
-        val close = topChip("Готово") { onClose() }
+        val close = textChip("Готово") { onClose() }
         close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         header.addView(close, LayoutParams(LayoutParams.WRAP_CONTENT, dp(28)))
         return header
+    }
+
+    private fun textChip(label: String, onClick: () -> Unit): TextView {
+        val view = TextView(ui)
+        view.text = label
+        view.gravity = Gravity.CENTER
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        view.setTextColor(colors.accent)
+        view.isClickable = true
+        view.isFocusable = false
+        view.setPadding(dp(8), 0, dp(8), 0)
+        view.setOnClickListener { onClick() }
+        return view
     }
 
     private fun panelCaption(text: String): TextView {
@@ -839,7 +1023,7 @@ class KeyboardView(
 
         actions.forEach { (label, mode) ->
             val accent = mode == AssistantMode.INSERT
-            val key = makeKey(KeySpec(label, special = !accent, accent = accent))
+            val key = makeTextKey(label, special = !accent, accent = accent, sizeSp = 14f)
             val keyParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
             keyParams.setMargins(dp(2), 0, dp(2), 0)
             key.layoutParams = keyParams
@@ -877,17 +1061,27 @@ class KeyboardView(
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
+    private fun withAlpha(color: Int, alpha: Int): Int =
+        Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
+
     private data class Colors(
         val background: Int,
         val text: Int,
         val accent: Int,
         val onAccent: Int,
+        val key: Int,
         val trail: Int,
     )
 
     private companion object {
         const val PREF_NUMBER_ROW = "number_row"
-        const val KEY_HEIGHT_DP = 50
+        const val KEY_HEIGHT_DP = 46
+        const val NUMBER_ROW_HEIGHT_DP = 40
+        const val BAR_HEIGHT_DP = 44
+        const val ROW_GAP_DP = 6
+        const val KEY_MARGIN_DP = 2
+        const val SHIFT_WEIGHT = 1.45f
+        const val PREVIEW_SIZE_DP = 44
         const val VOICE_HOLD_MS = 350L
         const val CURSOR_START_DP = 20
         const val CURSOR_STEP_DP = 14
@@ -923,6 +1117,7 @@ class KeyboardView(
                 text = attr(R.attr.kbText, Color.BLACK),
                 accent = attr(R.attr.kbAccent, Color.BLUE),
                 onAccent = attr(R.attr.kbOnAccent, Color.WHITE),
+                key = attr(R.attr.kbKey, Color.WHITE),
                 trail = attr(R.attr.kbTrail, Color.BLUE),
             )
         }

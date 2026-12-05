@@ -2,9 +2,19 @@
 <ripple xmlns:android="http://schemas.android.com/apk/res/android"
     android:color="?attr/kbRipple">
     <item>
-        <shape android:shape="rectangle">
-            <corners android:radius="10dp" />
-            <solid android:color="?attr/kbAccent" />
-        </shape>
+        <layer-list>
+            <item android:top="1.5dp">
+                <shape android:shape="rectangle">
+                    <corners android:radius="7dp" />
+                    <solid android:color="#3D000000" />
+                </shape>
+            </item>
+            <item android:bottom="1.5dp">
+                <shape android:shape="rectangle">
+                    <corners android:radius="7dp" />
+                    <solid android:color="?attr/kbAccent" />
+                </shape>
+            </item>
+        </layer-list>
     </item>
 </ripple>
