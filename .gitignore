@@ -9,3 +9,6 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# llama.cpp скачивается скриптом scripts/fetch-llama.ps1 (пин v1.1.1)
+/app/src/main/cpp/llama.cpp/

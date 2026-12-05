@@ -1,6 +1,7 @@
 package io.keaboard.ai.llm
 
 import android.content.Context
+import io.keaboard.ai.llm.local.ModelCatalog
 import io.keaboard.ai.security.SecretStore
 
 /**
@@ -35,12 +36,23 @@ class ProviderSettings(context: Context) {
 
     fun isConfigured(): Boolean = hasApiKey() && baseUrl.isNotBlank() && model.isNotBlank()
 
+    /** Отвечать локальной моделью вместо облака. */
+    var localEnabled: Boolean
+        get() = prefs.getBoolean(KEY_LOCAL_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_LOCAL_ENABLED, value).apply()
+
+    var localModelId: String
+        get() = prefs.getString(KEY_LOCAL_MODEL, null) ?: ModelCatalog.DEFAULT_ID
+        set(value) = prefs.edit().putString(KEY_LOCAL_MODEL, value).apply()
+
     companion object {
         const val DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
         const val DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash"
 
         private const val KEY_BASE_URL = "base_url"
         private const val KEY_MODEL = "model"
+        private const val KEY_LOCAL_ENABLED = "local_enabled"
+        private const val KEY_LOCAL_MODEL = "local_model"
         private const val ALIAS_API_KEY = "llm_api_key"
     }
 }

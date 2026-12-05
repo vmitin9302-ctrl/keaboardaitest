@@ -19,6 +19,9 @@ import android.widget.ScrollView
 import android.widget.TextView
 import io.keaboard.ai.clipboard.ClipboardStore
 import io.keaboard.ai.llm.ProviderSettings
+import io.keaboard.ai.llm.local.LlamaBridge
+import io.keaboard.ai.llm.local.ModelCatalog
+import io.keaboard.ai.llm.local.ModelDownloader
 
 /**
  * Настройки этапа 1. Позже сюда приедут: темы, размеры, провайдеры LLM/API,
@@ -112,6 +115,60 @@ class SettingsActivity : Activity() {
                 else "Статус: ключ не задан"
         })
         root.addView(caption("Ключ шифруется ключом AndroidKeyStore; в код и логи не попадает."))
+
+        root.addView(section("Локальная модель (офлайн)"))
+
+        val downloader = ModelDownloader(this)
+        root.addView(
+            caption(
+                if (LlamaBridge.isAvailable()) "Ядро llama.cpp загружено (arm64)"
+                else "Нативное ядро недоступно: локальный режим не заработает",
+            ),
+        )
+
+        val localToggle = CheckBox(this)
+        localToggle.text = "Отвечать локально, без интернета"
+        localToggle.isChecked = provider.localEnabled
+        localToggle.setOnCheckedChangeListener { _, checked -> provider.localEnabled = checked }
+        root.addView(localToggle)
+
+        ModelCatalog.models.forEach { model ->
+            root.addView(caption("${model.title} · ${model.sizeLabel}"))
+            root.addView(caption(model.description))
+
+            val state = caption("")
+            val refreshState: () -> Unit = {
+                val downloaded = downloader.isDownloaded(model)
+                val selected = provider.localModelId == model.id
+                state.text = when {
+                    downloaded && selected -> "Скачана и выбрана"
+                    downloaded -> "Скачана"
+                    selected -> "Не скачана (выбрана)"
+                    else -> "Не скачана"
+                }
+            }
+            refreshState()
+            root.addView(state)
+
+            root.addView(button("Выбрать") {
+                provider.localModelId = model.id
+                refreshState()
+            })
+            root.addView(button("Скачать / удалить") {
+                if (downloader.isDownloaded(model)) {
+                    downloader.delete(model)
+                    refreshState()
+                } else {
+                    state.text = "Загрузка: 0%"
+                    downloader.download(
+                        model = model,
+                        onProgress = { percent -> state.text = "Загрузка: $percent%" },
+                        onDone = { refreshState() },
+                        onError = { message -> state.text = "Ошибка: $message" },
+                    )
+                }
+            })
+        }
 
         root.addView(section("Дальше"))
         root.addView(caption("• локальная LLM (llama.cpp, GGUF)\n• внешние API: OpenRouter / OpenAI-совместимые\n• автокоррекция и свайп-ввод\n• темы, эмодзи, переводчик"))

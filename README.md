@@ -48,18 +48,33 @@ Android-клавиатура (IME) в духе Яндекс.Клавиатуры
 - формат запроса и SSE-разбор проверены живым запросом к OpenRouter;
 - 30 юнит-тестов (добавились сборка запроса и разбор чанков).
 
+**Этап 4 — локальная модель (офлайн)**
+
+- llama.cpp **v1.1.1** собран из исходников через NDK 27 (arm64-v8a), обёртка в JNI;
+- модели GGUF скачиваются из приложения (Hugging Face, без аккаунта) во внутреннюю папку:
+  Qwen2.5 0.5B (~0,5 ГБ) и Qwen2.5 1.5B (~1 ГБ), выбор и удаление — в настройках;
+- инференс идёт на отдельном потоке, токены приходят в главный: UI не блокируется;
+- переключатель «Отвечать локально, без интернета» в настройках;
+- при выборе локального режима помощник работает без сети, при отключении — через API;
+- 34 юнит-теста (+ каталог моделей и сборка чат-промпта).
+
 ## Требования
 
 - JDK 17;
-- Android SDK: platform 35, build-tools 35;
+- Android SDK: platform 35, build-tools 35, **NDK 27.2.12479018**, CMake 3.22.1;
 - Gradle 8.13 (идёт через wrapper, отдельно ставить не нужно).
 
 ## Сборка и тесты
 
 ```powershell
+.\scripts\fetch-llama.ps1                          # llama.cpp v1.1.1 (~40 МБ, один раз)
 $env:JAVA_HOME = "C:\Program Files\Zulu\zulu-17"   # путь к вашему JDK 17
 .\gradlew.bat testDebugUnitTest assembleDebug
 ```
+
+Исходники llama.cpp в репозиторий не коммитятся (в `.gitignore`): их скачивает скрипт,
+версия зафиксирована. Первая сборка с нативным кодом идёт несколько минут,
+последующие — секунды.
 
 APK: `app/build/outputs/apk/debug/app-debug.apk`
 
@@ -102,7 +117,11 @@ app/src/main/java/io/keaboard/ai/
   llm/ChatRequest.kt             сборка JSON-запроса (без зависимостей)
   llm/SseParser.kt               разбор стрима: data-строки, delta, ошибки
   llm/LlmClient.kt               HTTP-клиент стриминга (HttpURLConnection)
-  llm/ProviderSettings.kt        base URL, модель, ключ
+  llm/ProviderSettings.kt        base URL, модель, ключ, локальный режим
+  llm/local/LlamaBridge.kt       JNI: загрузка модели, генерация, отмена
+  llm/local/LocalEngine.kt       инференс на своём потоке, кэш загруженной модели
+  llm/local/ModelCatalog.kt      каталог GGUF-моделей и чат-промпт
+  llm/local/ModelDownloader.kt   скачивание в filesDir/models
   security/SecretStore.kt        AES-256/GCM поверх AndroidKeyStore
   clipboard/ClipboardStore.kt    история копирований
   settings/SettingsActivity.kt   настройки
@@ -121,7 +140,7 @@ app/src/test/java/.../engine/    юнит-тесты движка
 ## Проверка на другой машине
 
 ```powershell
-.\gradlew.bat testDebugUnitTest    # 30 тестов движка и LLM-слоя
+.\gradlew.bat testDebugUnitTest    # 34 теста движка и LLM-слоя
 .\gradlew.bat assembleDebug        # сборка APK
 .\gradlew.bat lintDebug            # статический анализ
 ```

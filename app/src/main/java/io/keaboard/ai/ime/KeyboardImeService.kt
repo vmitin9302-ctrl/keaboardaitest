@@ -24,6 +24,9 @@ import io.keaboard.ai.llm.ChatMessage
 import io.keaboard.ai.llm.ChatRequestBuilder
 import io.keaboard.ai.llm.OpenAiCompatibleClient
 import io.keaboard.ai.llm.ProviderSettings
+import io.keaboard.ai.llm.local.LocalEngine
+import io.keaboard.ai.llm.local.ModelCatalog
+import io.keaboard.ai.llm.local.ModelDownloader
 import io.keaboard.ai.settings.SettingsActivity
 import io.keaboard.ai.ui.AssistantMode
 import io.keaboard.ai.ui.KeyboardView
@@ -41,6 +44,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     private lateinit var clipboardStore: ClipboardStore
     private lateinit var personal: PersonalModel
     private lateinit var providerSettings: ProviderSettings
+    private lateinit var localEngine: LocalEngine
     private var llmClient: OpenAiCompatibleClient? = null
 
     private val lexicons = HashMap<String, Lexicon>()
@@ -55,6 +59,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         clipboardStore = ClipboardStore(this)
         personal = PersonalModel(this)
         providerSettings = ProviderSettings(this)
+        localEngine = LocalEngine(this)
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.addPrimaryClipChangedListener { captureClipboard() }
         loadDictionaries()
@@ -195,30 +200,57 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
             view.assistantFailed("Нет текста: наберите или выделите его")
             return
         }
+
+        val instruction = when (mode) {
+            AssistantMode.CONTINUE ->
+                "Продолжи текст одной короткой фразой на том же языке. Верни только продолжение, без пояснений."
+
+            else ->
+                "Перепиши текст короче и естественнее, сохрани язык и смысл. " +
+                    "Верни только переписанный текст, без пояснений."
+        }
+
+        llmClient?.cancel()
+        view.assistantClear()
+
+        if (providerSettings.localEnabled) {
+            generateLocally(view, instruction, text)
+            return
+        }
+
         if (!providerSettings.isConfigured()) {
             view.assistantFailed("Ключ API не задан — откройте Настройки")
             return
         }
-        llmClient?.cancel()
-        view.assistantClear()
-
-        val prompt = when (mode) {
-            AssistantMode.CONTINUE ->
-                "Продолжи текст одной короткой фразой на том же языке. " +
-                    "Верни только продолжение, без пояснений.\n\n$text"
-
-            else ->
-                "Перепиши текст короче и естественнее, сохрани язык и смысл. " +
-                    "Верни только переписанный текст, без пояснений.\n\n$text"
-        }
 
         val body = ChatRequestBuilder(providerSettings.model)
-            .build(listOf(ChatMessage("user", prompt)))
+            .build(listOf(ChatMessage("user", "$instruction\n\n$text")))
         val client = OpenAiCompatibleClient(providerSettings.baseUrl, providerSettings.apiKey)
         llmClient = client
         client.stream(
             requestBody = body,
             onDelta = { delta -> view.assistantAppend(delta) },
+            onDone = { view.assistantDone() },
+            onError = { message -> view.assistantFailed(message) },
+        )
+    }
+
+    /** Офлайн-ветка: та же логика, но модель работает на устройстве. */
+    private fun generateLocally(view: KeyboardView, instruction: String, text: String) {
+        val model = ModelCatalog.byId(providerSettings.localModelId)
+        if (!ModelDownloader(this).isDownloaded(model)) {
+            view.assistantFailed("Модель не скачана — Настройки → Локальная модель")
+            return
+        }
+        if (!localEngine.isAvailable()) {
+            view.assistantFailed("Нативное ядро недоступно на этом устройстве")
+            return
+        }
+        localEngine.generate(
+            model = model,
+            prompt = ModelCatalog.buildChatPrompt("$instruction\n\n$text"),
+            maxTokens = LOCAL_MAX_TOKENS,
+            onToken = { token -> view.assistantAppend(token) },
             onDone = { view.assistantDone() },
             onError = { message -> view.assistantFailed(message) },
         )
@@ -235,6 +267,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     override fun onAssistantClose() {
         llmClient?.cancel()
         llmClient = null
+        if (::localEngine.isInitialized) localEngine.cancel()
     }
 
     /** Выделенный текст, иначе — всё, что набрано до курсора (до 200 символов). */
@@ -377,5 +410,6 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
 
     private companion object {
         const val SUGGESTION_LIMIT = 3
+        const val LOCAL_MAX_TOKENS = 160
     }
 }
