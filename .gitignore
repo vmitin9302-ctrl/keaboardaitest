@@ -19,3 +19,6 @@ keystore.properties
 
 # встроенная модель: качается скриптом scripts/fetch-model.ps1, в git не идёт
 /app/src/main/assets/models/*.gguf
+
+# файлы Kotlin-компилятора
+/.kotlin/
