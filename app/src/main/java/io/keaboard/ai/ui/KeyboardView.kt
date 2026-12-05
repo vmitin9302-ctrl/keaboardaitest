@@ -1,5 +1,6 @@
 package io.keaboard.ai.ui
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.drawable.GradientDrawable
@@ -357,7 +358,11 @@ class KeyboardView(context: Context) : LinearLayout(context) {
     /**
      * Пробел: удержание — голос, ведение пальцем в сторону — перемещение курсора,
      * обычное нажатие — пробел.
+     *
+     * Accessibility: жест намеренно не вызывает performClick, потому что пробел
+     * имеет три разных исхода; клик-обработчик здесь не нужен.
      */
+    @SuppressLint("ClickableViewAccessibility")
     private fun attachSpaceGesture(key: View) {
         var downX = 0f
         var moved = false
@@ -442,6 +447,7 @@ class KeyboardView(context: Context) : LinearLayout(context) {
         return false
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!swipeActive) return super.onTouchEvent(event)
         when (event.actionMasked) {
@@ -454,6 +460,8 @@ class KeyboardView(context: Context) : LinearLayout(context) {
         }
         return true
     }
+
+    override fun performClick(): Boolean = super.performClick()
 
     private fun addSwipePoint(rawX: Float, rawY: Float) {
         val label = keyAt(rawX, rawY) ?: return

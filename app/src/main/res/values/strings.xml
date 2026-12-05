@@ -4,6 +4,8 @@
     <string name="ime_label">Keaboard AI</string>
     <string name="settings_title">Настройки Keaboard AI</string>
     <string name="about_title">О программе</string>
+    <string name="loading_percent">Загрузка: %1$d%%</string>
+    <string name="error_prefix">Ошибка: %1$s</string>
     <string name="subtype_ru">Русский</string>
     <string name="subtype_en">English</string>
 </resources>

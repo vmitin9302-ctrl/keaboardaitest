@@ -1,0 +1,7 @@
+* text=auto
+
+# Скрипты и gradlew должны остаться с LF, иначе CI на Linux падает на CRLF.
+gradlew text eol=lf
+*.sh text eol=lf
+*.bat text eol=crlf
+*.ps1 text eol=crlf

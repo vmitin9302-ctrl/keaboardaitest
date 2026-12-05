@@ -17,6 +17,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import io.keaboard.ai.R
 import io.keaboard.ai.clipboard.ClipboardStore
 import io.keaboard.ai.llm.ProviderSettings
 import io.keaboard.ai.llm.local.LlamaBridge
@@ -184,12 +185,16 @@ class SettingsActivity : Activity() {
                     downloader.delete(model)
                     refreshState()
                 } else {
-                    state.text = "Загрузка: 0%"
+                    state.text = getString(R.string.loading_percent, 0)
                     downloader.download(
                         model = model,
-                        onProgress = { percent -> state.text = "Загрузка: $percent%" },
+                        onProgress = { percent ->
+                            state.text = getString(R.string.loading_percent, percent)
+                        },
                         onDone = { refreshState() },
-                        onError = { message -> state.text = "Ошибка: $message" },
+                        onError = { message ->
+                            state.text = getString(R.string.error_prefix, message)
+                        },
                     )
                 }
             })

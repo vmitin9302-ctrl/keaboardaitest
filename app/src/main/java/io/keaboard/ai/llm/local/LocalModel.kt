@@ -1,5 +1,7 @@
 package io.keaboard.ai.llm.local
 
+import java.util.Locale
+
 /** Локальная модель: что качать, сколько весит, для чего нужна. */
 data class LocalModel(
     val id: String,
@@ -10,7 +12,7 @@ data class LocalModel(
     val description: String,
 ) {
     val sizeLabel: String
-        get() = String.format("%.1f ГБ", sizeBytes / 1024.0 / 1024.0 / 1024.0)
+        get() = String.format(Locale.forLanguageTag("ru-RU"), "%.1f ГБ", sizeBytes / 1024.0 / 1024.0 / 1024.0)
 }
 
 /**

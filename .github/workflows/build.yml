@@ -1,0 +1,45 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Установка NDK и CMake
+        run: sdkmanager --install "ndk;27.2.12479018" "cmake;3.22.1" > /dev/null
+
+      - name: Загрузка llama.cpp
+        run: bash scripts/fetch-llama.sh
+
+      - name: Права на gradlew
+        run: chmod +x gradlew
+
+      - name: Юнит-тесты
+        run: ./gradlew testDebugUnitTest --no-daemon
+
+      - name: Lint
+        run: ./gradlew lintDebug --no-daemon
+
+      - name: Сборка debug APK
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Выгрузка APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
