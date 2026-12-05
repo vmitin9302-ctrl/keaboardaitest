@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.vmitin.keaboard"
+    namespace = "io.keaboard.ai"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.vmitin.keaboard"
+        applicationId = "io.keaboard.ai"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
@@ -34,4 +34,5 @@ android {
 dependencies {
     // Каркас milestone 1 без внешних зависимостей: только framework API.
     // Room, OkHttp, AndroidX Security подключаются в следующих этапах.
+    testImplementation("junit:junit:4.13.2")
 }

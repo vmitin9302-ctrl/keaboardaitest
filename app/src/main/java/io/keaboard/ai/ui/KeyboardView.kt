@@ -1,4 +1,4 @@
-package com.vmitin.keaboard.ui
+package io.keaboard.ai.ui
 
 import android.content.Context
 import android.content.SharedPreferences
@@ -15,8 +15,8 @@ import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import com.vmitin.keaboard.R
-import com.vmitin.keaboard.clipboard.ClipboardStore
+import io.keaboard.ai.R
+import io.keaboard.ai.clipboard.ClipboardStore
 
 /**
  * Вся клавиатура строится программно: так проще держать один источник правды
@@ -33,6 +33,8 @@ class KeyboardView(context: Context) : LinearLayout(context) {
         fun onEnter()
         fun onStartVoiceInput()
         fun onOpenSettings()
+        fun onSuggestionPicked(word: String)
+        fun onLanguageChanged(russian: Boolean)
     }
 
     var listener: Listener? = null
@@ -41,8 +43,11 @@ class KeyboardView(context: Context) : LinearLayout(context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences("keaboard_settings", Context.MODE_PRIVATE)
     private val body = LinearLayout(context)
-    private val hintView = TextView(context)
+    private val suggestionRow = LinearLayout(context)
     private val handler = Handler(Looper.getMainLooper())
+
+    private var suggestions: List<String> = emptyList()
+    private var hintText: String? = null
 
     private var shifted = false
     private var capsLock = false
@@ -65,14 +70,57 @@ class KeyboardView(context: Context) : LinearLayout(context) {
         rebuild()
     }
 
-    fun showHint(text: String) {
-        hintView.text = text
+    /** Короткое сообщение вместо подсказок: «Исправлено: привет». */
+    fun showHint(text: String?) {
+        hintText = text
+        renderSuggestions()
         handler.removeCallbacksAndMessages(HINT_TOKEN)
-        handler.postAtTime(
-            { if (hintView.text == text) hintView.text = DEFAULT_HINT },
-            HINT_TOKEN,
-            android.os.SystemClock.uptimeMillis() + 2500,
-        )
+        if (!text.isNullOrEmpty()) {
+            handler.postAtTime(
+                {
+                    hintText = null
+                    renderSuggestions()
+                },
+                HINT_TOKEN,
+                android.os.SystemClock.uptimeMillis() + 2500,
+            )
+        }
+    }
+
+    /** Подсказки слов из движка; пустой список возвращает строку-подсказку. */
+    fun setSuggestions(words: List<String>) {
+        suggestions = words
+        renderSuggestions()
+    }
+
+    private fun renderSuggestions() {
+        suggestionRow.removeAllViews()
+        val transient = hintText
+        if (transient != null || suggestions.isEmpty()) {
+            val hint = TextView(context)
+            hint.text = transient ?: DEFAULT_HINT
+            hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            hint.setTextColor(context.getColor(R.color.kb_text))
+            hint.isSingleLine = true
+            hint.ellipsize = TextUtils.TruncateAt.END
+            hint.setPadding(dp(10), 0, dp(10), 0)
+            hint.gravity = Gravity.CENTER_VERTICAL
+            suggestionRow.addView(hint, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            return
+        }
+
+        suggestions.take(3).forEach { word ->
+            val chip = TextView(context)
+            chip.text = word
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            chip.setTextColor(context.getColor(R.color.kb_accent))
+            chip.gravity = Gravity.CENTER
+            chip.isSingleLine = true
+            chip.ellipsize = TextUtils.TruncateAt.END
+            chip.isClickable = true
+            chip.setOnClickListener { listener?.onSuggestionPicked(word) }
+            suggestionRow.addView(chip, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+        }
     }
 
     // ---------------------------------------------------------------- верхняя панель
@@ -87,13 +135,10 @@ class KeyboardView(context: Context) : LinearLayout(context) {
         clipboardKey.setOnClickListener { showClipboardPanel() }
         bar.addView(clipboardKey, LayoutParams(dp(40), dp(30)))
 
-        hintView.text = DEFAULT_HINT
-        hintView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        hintView.setTextColor(context.getColor(R.color.kb_text))
-        hintView.isSingleLine = true
-        hintView.ellipsize = TextUtils.TruncateAt.END
-        hintView.setPadding(dp(10), 0, dp(10), 0)
-        bar.addView(hintView, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        suggestionRow.orientation = HORIZONTAL
+        suggestionRow.gravity = Gravity.CENTER_VERTICAL
+        bar.addView(suggestionRow, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+        renderSuggestions()
 
         val micKey = makeChip("🎤")
         micKey.setOnClickListener { listener?.onStartVoiceInput() }
@@ -251,6 +296,7 @@ class KeyboardView(context: Context) : LinearLayout(context) {
                 shifted = false
                 capsLock = false
                 rebuild()
+                listener?.onLanguageChanged(russian)
             }
 
             SYM -> {
@@ -341,7 +387,7 @@ class KeyboardView(context: Context) : LinearLayout(context) {
         close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         close.setOnClickListener {
             rebuild()
-            showHint(DEFAULT_HINT)
+            showHint(null)
         }
         header.addView(close, LayoutParams(LayoutParams.WRAP_CONTENT, dp(28)))
 

@@ -1,4 +1,4 @@
-package com.vmitin.keaboard.settings
+package io.keaboard.ai.settings
 
 import android.Manifest
 import android.app.Activity
@@ -15,7 +15,7 @@ import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import com.vmitin.keaboard.clipboard.ClipboardStore
+import io.keaboard.ai.clipboard.ClipboardStore
 
 /**
  * Настройки этапа 1. Позже сюда приедут: темы, размеры, провайдеры LLM/API,

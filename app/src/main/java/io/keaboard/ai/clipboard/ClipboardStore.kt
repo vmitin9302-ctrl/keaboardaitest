@@ -1,4 +1,4 @@
-package com.vmitin.keaboard.clipboard
+package io.keaboard.ai.clipboard
 
 import android.content.Context
 import android.content.SharedPreferences

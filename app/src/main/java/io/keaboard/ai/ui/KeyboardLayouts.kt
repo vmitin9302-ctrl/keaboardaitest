@@ -1,4 +1,4 @@
-package com.vmitin.keaboard.ui
+package io.keaboard.ai.ui
 
 /**
  * Раскладки клавиатуры. Каждый слой — список строк, строка — список подписей клавиш.

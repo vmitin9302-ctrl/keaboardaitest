@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <input-method xmlns:android="http://schemas.android.com/apk/res/android"
-    android:settingsActivity="com.vmitin.keaboard.settings.SettingsActivity"
+    android:settingsActivity="io.keaboard.ai.settings.SettingsActivity"
     android:supportsSwitchingToNextInputMethod="true">
 
     <subtype
