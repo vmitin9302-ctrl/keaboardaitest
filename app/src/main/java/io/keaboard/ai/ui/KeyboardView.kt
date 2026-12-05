@@ -19,6 +19,7 @@ import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.inputmethod.EditorInfo
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -101,6 +102,10 @@ class KeyboardView(
     private var shiftKey: ImageView? = null
 
     private var panelOpen = false
+    private var isNumeric = false
+    private var imeAction = EditorInfo.IME_ACTION_NONE
+    private var autoShift = false
+    private var holdDeleting = false
 
     private var swipeStartX = 0f
     private var swipeStartY = 0f
@@ -135,6 +140,31 @@ class KeyboardView(
         rebuild()
     }
 
+    /** Тип поля: для number/phone рисуем компактную цифровую сетку. */
+    fun setInputType(inputType: Int) {
+        val inputClass = inputType and EditorInfo.TYPE_MASK_CLASS
+        val numeric = inputClass == EditorInfo.TYPE_CLASS_NUMBER ||
+            inputClass == EditorInfo.TYPE_CLASS_PHONE
+        if (numeric != isNumeric) {
+            isNumeric = numeric
+            rebuild()
+        }
+    }
+
+    fun setImeAction(action: Int) {
+        if (action != imeAction) {
+            imeAction = action
+            rebuild()
+        }
+    }
+
+    /** Автокапитализация: включить Shift, если пользователь не в Caps Lock. */
+    fun setAutoShift(on: Boolean) {
+        if (capsLock || shifted == on) return
+        shifted = on
+        applyCase()
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         rebuild()
@@ -142,6 +172,7 @@ class KeyboardView(
 
     override fun onDetachedFromWindow() {
         cancelPendingLongPress()
+        stopDeleteRepeat()
         panelOpen = false
         previewLabel = null
         super.onDetachedFromWindow()
@@ -276,12 +307,18 @@ class KeyboardView(
     fun rebuild() {
         panelOpen = false
         cancelPendingLongPress()
+        stopDeleteRepeat()
         body.removeAllViews()
         keyViews.clear()
         letterKeys.clear()
         shiftKey = null
         previewLabel = null
         invalidate()
+
+        if (isNumeric) {
+            addNumericRows()
+            return
+        }
 
         if (prefs.getBoolean(PREF_NUMBER_ROW, false) && !symbolsPage) {
             val row = newRow(body, NUMBER_ROW_HEIGHT_DP)
@@ -299,9 +336,9 @@ class KeyboardView(
             else -> KeyboardLayouts.EN
         }
 
-        addLetterRow(body, rows[0])
-        addLetterRow(body, rows[1], sideSpacerWeight = 0.5f)
-        addLetterRow(body, rows[2], withShift = !symbolsPage, withBackspace = true)
+        addLetterRow(body, rows[0], rowIndex = 0)
+        addLetterRow(body, rows[1], sideSpacerWeight = 0.5f, rowIndex = 1)
+        addLetterRow(body, rows[2], withShift = !symbolsPage, withBackspace = true, rowIndex = 2)
         addBottomRow()
     }
 
@@ -327,6 +364,7 @@ class KeyboardView(
         sideSpacerWeight: Float? = null,
         withShift: Boolean = false,
         withBackspace: Boolean = false,
+        rowIndex: Int = 0,
     ) {
         val row = newRow(container)
         val upper = shifted || capsLock
@@ -339,13 +377,21 @@ class KeyboardView(
             shiftKey = shift
         }
 
-        letters.forEach { base ->
+        letters.forEachIndexed { index, base ->
             val key = makeTextKey(if (upper) base.uppercase() else base, special = false, accent = false, sizeSp = 19f)
             addToRow(row, key, 1f)
             keyViews.add(key to base)
             letterKeys.add(key to base)
             attachPreview(key, base)
             key.setOnClickListener { onKey(base) }
+
+            val variant = variantFor(rowIndex, index, base)
+            if (variant != null) {
+                key.setOnLongClickListener {
+                    listener?.onCommit(variant)
+                    true
+                }
+            }
         }
 
         if (sideSpacerWeight == null && withBackspace) {
@@ -357,7 +403,78 @@ class KeyboardView(
             ) { onKey(BACKSPACE) }
             addToRow(row, backspace, SHIFT_WEIGHT)
             keyViews.add(backspace to BACKSPACE)
+            attachBackspaceRepeat(backspace)
         }
+    }
+
+    /** Длинное нажатие: ё на «е» и цифры на верхнем ряду. */
+    private fun variantFor(rowIndex: Int, index: Int, base: String): String? {
+        if (symbolsPage) return null
+        if (russian && base == "е") return "ё"
+        if (rowIndex == 0 && index < DIGITS.length) return DIGITS[index].toString()
+        return null
+    }
+
+    private fun addNumericRows() {
+        val layout = listOf(
+            listOf("1", "2", "3"),
+            listOf("4", "5", "6"),
+            listOf("7", "8", "9"),
+            listOf("*", "0", "#"),
+        )
+        layout.forEach { labels ->
+            val row = newRow(body)
+            labels.forEach { label ->
+                val key = makeTextKey(label, special = false, accent = false, sizeSp = 22f)
+                addToRow(row, key, 1f)
+                keyViews.add(key to label)
+                key.setOnClickListener { onKey(label) }
+            }
+        }
+
+        val bottom = newRow(body)
+        val plus = makeTextKey("+", special = true, accent = false, sizeSp = 20f)
+        addToRow(bottom, plus, 1f)
+        keyViews.add(plus to "+")
+        plus.setOnClickListener { onKey("+") }
+
+        val backspace = makeIconKey(
+            R.drawable.ic_kb_backspace,
+            R.drawable.key_bg_special,
+            colors.text,
+            "Удалить",
+        ) { onKey(BACKSPACE) }
+        addToRow(bottom, backspace, 1.4f)
+        keyViews.add(backspace to BACKSPACE)
+        attachBackspaceRepeat(backspace)
+
+        val enter = makeEnterKey()
+        addToRow(bottom, enter, 1.4f)
+        keyViews.add(enter to ENTER)
+    }
+
+    /** Enter показывает действие поля: поиск, отправка, далее, готово. */
+    private fun makeEnterKey(): View {
+        val label = when (imeAction) {
+            EditorInfo.IME_ACTION_SEARCH -> "Поиск"
+            EditorInfo.IME_ACTION_SEND -> "Отпр."
+            EditorInfo.IME_ACTION_NEXT -> "Далее"
+            EditorInfo.IME_ACTION_DONE -> "Готово"
+            else -> null
+        }
+        if (label != null) {
+            val key = makeTextKey(label, special = false, accent = true, sizeSp = 14f)
+            key.setOnClickListener { onKey(ENTER) }
+            return key
+        }
+        val icon = makeIconKey(
+            R.drawable.ic_kb_enter,
+            R.drawable.key_bg_accent,
+            colors.onAccent,
+            "Ввод",
+        ) { onKey(ENTER) }
+        icon.elevation = dp(2).toFloat()
+        return icon
     }
 
     private fun addBottomRow() {
@@ -372,6 +489,10 @@ class KeyboardView(
         addToRow(row, comma, 1f)
         keyViews.add(comma to ",")
         comma.setOnClickListener { onKey(",") }
+        comma.setOnLongClickListener {
+            listener?.onCommit("!")
+            true
+        }
 
         val globe = makeIconKey(
             R.drawable.ic_kb_globe,
@@ -391,14 +512,12 @@ class KeyboardView(
         addToRow(row, dot, 1f)
         keyViews.add(dot to ".")
         dot.setOnClickListener { onKey(".") }
+        dot.setOnLongClickListener {
+            listener?.onCommit(",")
+            true
+        }
 
-        val enter = makeIconKey(
-            R.drawable.ic_kb_enter,
-            R.drawable.key_bg_accent,
-            colors.onAccent,
-            "Ввод",
-        ) { onKey(ENTER) }
-        enter.elevation = dp(2).toFloat()
+        val enter = makeEnterKey()
         addToRow(row, enter, 1.5f)
         keyViews.add(enter to ENTER)
     }
@@ -476,7 +595,9 @@ class KeyboardView(
     }
 
     private fun onKey(label: String) {
-        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        if (prefs.getBoolean(PREF_HAPTICS, true)) {
+            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        }
         when (label) {
             SHIFT -> {
                 when {
@@ -550,6 +671,49 @@ class KeyboardView(
         )
     }
 
+    /** Автоповтор удаления: первое нажатие сразу, дальше каждые 55 мс после 380 мс. */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachBackspaceRepeat(key: View) {
+        key.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    view.isPressed = true
+                    stopDeleteRepeat()
+                    listener?.onDeleteBackward()
+                    handler.postDelayed(deleteStart, REPEAT_DELAY_MS)
+                    true
+                }
+
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    view.isPressed = false
+                    stopDeleteRepeat()
+                    true
+                }
+
+                else -> true
+            }
+        }
+    }
+
+    private fun stopDeleteRepeat() {
+        holdDeleting = false
+        handler.removeCallbacks(deleteStart)
+        handler.removeCallbacks(deleteRepeat)
+    }
+
+    private val deleteStart: Runnable = Runnable {
+        holdDeleting = true
+        handler.post(deleteRepeat)
+    }
+
+    private val deleteRepeat: Runnable = object : Runnable {
+        override fun run() {
+            if (!holdDeleting) return
+            listener?.onDeleteBackward()
+            handler.postDelayed(this, REPEAT_INTERVAL_MS)
+        }
+    }
+
     // ------------------------------------------------------------ превью нажатия
 
     @SuppressLint("ClickableViewAccessibility")
@@ -557,7 +721,9 @@ class KeyboardView(
         key.setOnTouchListener { view, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    showPreview(view, if (shifted || capsLock) base.uppercase() else base)
+                    if (prefs.getBoolean(PREF_PREVIEW, true)) {
+                        showPreview(view, if (shifted || capsLock) base.uppercase() else base)
+                    }
                     false
                 }
 
@@ -1075,6 +1241,8 @@ class KeyboardView(
 
     private companion object {
         const val PREF_NUMBER_ROW = "number_row"
+        const val PREF_HAPTICS = "haptics"
+        const val PREF_PREVIEW = "key_preview"
         const val KEY_HEIGHT_DP = 46
         const val NUMBER_ROW_HEIGHT_DP = 40
         const val BAR_HEIGHT_DP = 44
@@ -1083,10 +1251,13 @@ class KeyboardView(
         const val SHIFT_WEIGHT = 1.45f
         const val PREVIEW_SIZE_DP = 44
         const val VOICE_HOLD_MS = 350L
+        const val REPEAT_DELAY_MS = 380L
+        const val REPEAT_INTERVAL_MS = 55L
         const val CURSOR_START_DP = 20
         const val CURSOR_STEP_DP = 14
         const val SWIPE_START_DP = 24
         const val EMOJI_PER_ROW = 8
+        const val DIGITS = "1234567890"
         const val DEFAULT_HINT = "Свайп по буквам, удержание пробела — голос"
         val HINT_TOKEN = Any()
 

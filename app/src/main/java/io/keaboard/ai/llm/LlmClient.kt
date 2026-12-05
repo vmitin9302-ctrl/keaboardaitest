@@ -41,10 +41,19 @@ class OpenAiCompatibleClient(
         onError: (String) -> Unit,
     ) {
         cancelled.set(false)
+
+        val endpointUrl = baseUrl.trim().trimEnd('/')
+        val secureEndpoint = endpointUrl.startsWith("https://") ||
+            endpointUrl.startsWith("http://localhost") ||
+            endpointUrl.startsWith("http://127.0.0.1")
+        if (!secureEndpoint) {
+            post { onError("Нужен https:// (http допустим только для localhost)") }
+            return
+        }
+
         val thread = Thread {
             try {
-                val endpoint = baseUrl.trimEnd('/') + "/chat/completions"
-                val urlConnection = URL(endpoint).openConnection() as HttpURLConnection
+                val urlConnection = URL("$endpointUrl/chat/completions").openConnection() as HttpURLConnection
                 connection = urlConnection
                 urlConnection.requestMethod = "POST"
                 urlConnection.connectTimeout = CONNECT_TIMEOUT_MS

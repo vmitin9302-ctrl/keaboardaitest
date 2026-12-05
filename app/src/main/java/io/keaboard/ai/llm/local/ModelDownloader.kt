@@ -17,6 +17,10 @@ class ModelDownloader(context: Context) {
 
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val cancelled = AtomicBoolean(false)
+
+    @Volatile
+    private var connection: HttpURLConnection? = null
 
     fun modelDir(): File = File(appContext.filesDir, "models").apply { mkdirs() }
 
@@ -24,7 +28,7 @@ class ModelDownloader(context: Context) {
 
     fun isDownloaded(model: LocalModel): Boolean {
         val file = modelFile(model)
-        return file.isFile && file.length() > MIN_SIZE_BYTES
+        return file.isFile && file.length() >= (model.sizeBytes * 95) / 100
     }
 
     fun delete(model: LocalModel): Boolean {
@@ -34,6 +38,12 @@ class ModelDownloader(context: Context) {
     }
 
     fun isDownloading(): Boolean = running.get()
+
+    /** Прерывает текущую загрузку, если она идёт. */
+    fun cancel() {
+        cancelled.set(true)
+        connection?.disconnect()
+    }
 
     fun download(
         model: LocalModel,
@@ -45,6 +55,7 @@ class ModelDownloader(context: Context) {
             onError("Загрузка уже идёт")
             return
         }
+        cancelled.set(false)
 
         Thread {
             val target = modelFile(model)
@@ -55,26 +66,28 @@ class ModelDownloader(context: Context) {
                     throw IllegalStateException("Мало места на диске")
                 }
 
-                val connection = URL(model.url).openConnection() as HttpURLConnection
-                connection.connectTimeout = CONNECT_TIMEOUT_MS
-                connection.readTimeout = READ_TIMEOUT_MS
-                connection.instanceFollowRedirects = true
-                connection.setRequestProperty("User-Agent", "KeaboardAI/1.0")
-                connection.connect()
+                val urlConnection = URL(model.url).openConnection() as HttpURLConnection
+                connection = urlConnection
+                urlConnection.connectTimeout = CONNECT_TIMEOUT_MS
+                urlConnection.readTimeout = READ_TIMEOUT_MS
+                urlConnection.instanceFollowRedirects = true
+                urlConnection.setRequestProperty("User-Agent", "KeaboardAI/1.0")
+                urlConnection.connect()
 
-                val status = connection.responseCode
+                val status = urlConnection.responseCode
                 if (status !in 200..299) {
                     throw IllegalStateException("HTTP $status")
                 }
 
-                val total = connection.contentLengthLong
+                val total = urlConnection.contentLengthLong
                 var downloaded = 0L
                 try {
-                    connection.inputStream.use { input ->
+                    urlConnection.inputStream.use { input ->
                         FileOutputStream(part).use { output ->
                             val buffer = ByteArray(256 * 1024)
                             var lastPercent = -1
                             while (true) {
+                                if (cancelled.get()) throw IllegalStateException("Загрузка отменена")
                                 val read = input.read(buffer)
                                 if (read <= 0) break
                                 output.write(buffer, 0, read)
@@ -91,14 +104,16 @@ class ModelDownloader(context: Context) {
                         }
                     }
                 } finally {
-                    connection.disconnect()
+                    urlConnection.disconnect()
+                    connection = null
                 }
 
                 if (total > 0 && downloaded != total) {
                     throw IllegalStateException("Загрузка оборвалась на $downloaded из $total байт")
                 }
-                if (part.length() < MIN_SIZE_BYTES) {
-                    throw IllegalStateException("Файл скачался не полностью")
+                // Сверяем с каталогом: недокачанная 1.5B не должна проходить по порогу 100 МБ.
+                if (part.length() < (model.sizeBytes * 95) / 100) {
+                    throw IllegalStateException("Файл меньше ожидаемого размера")
                 }
                 if (target.exists() && !target.delete()) {
                     throw IllegalStateException("Не удалось заменить старый файл")
@@ -111,6 +126,7 @@ class ModelDownloader(context: Context) {
                 part.delete()
                 post { onError(e.message ?: "Ошибка загрузки") }
             } finally {
+                connection = null
                 running.set(false)
             }
         }.apply {
@@ -123,12 +139,14 @@ class ModelDownloader(context: Context) {
         mainHandler.post(action)
     }
 
-    private companion object {
+    companion object {
         const val CONNECT_TIMEOUT_MS = 20_000
         const val READ_TIMEOUT_MS = 60_000
-        const val MIN_SIZE_BYTES = 100L * 1024 * 1024
 
         /** Одна загрузка на процесс: иначе два экземпляра пишут в один .part. */
-        val running = AtomicBoolean(false)
+        private val running = AtomicBoolean(false)
+
+        /** Общий замок для `.part`: и скачивание, и копирование из assets. */
+        val fileLock = Any()
     }
 }

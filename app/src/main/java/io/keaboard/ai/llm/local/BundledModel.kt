@@ -18,7 +18,6 @@ object BundledModel {
     private const val DIR = "models"
     private const val BUFFER_BYTES = 1 shl 20
     private const val MIN_BYTES = 100L * 1024 * 1024
-    private val copyLock = Any()
 
     fun isBundled(context: Context, model: LocalModel): Boolean =
         assetSize(context, model) != null
@@ -43,7 +42,7 @@ object BundledModel {
         }
         Thread {
             val appContext = context.applicationContext
-            val ok = synchronized(copyLock) {
+            val ok = synchronized(ModelDownloader.fileLock) {
                 if (isReady(appContext, model)) true else copy(appContext, model)
             }
             Handler(Looper.getMainLooper()).post { onDone(ok) }

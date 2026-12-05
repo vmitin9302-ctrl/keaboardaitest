@@ -91,6 +91,24 @@ class SettingsActivity : Activity() {
         root.addView(themeStatus)
         root.addView(caption("Тема применится при следующем показе клавиатуры."))
 
+        root.addView(section("Поведение"))
+
+        val behavior = getSharedPreferences("keaboard_settings", MODE_PRIVATE)
+        listOf(
+            "autocorrect" to "Автокоррекция при пробеле",
+            "autocap" to "Автокапитализация в начале предложения",
+            "haptics" to "Виброотклик клавиш",
+            "key_preview" to "Показывать букву над клавишей",
+        ).forEach { (key, title) ->
+            val toggle = CheckBox(this)
+            toggle.text = title
+            toggle.isChecked = behavior.getBoolean(key, true)
+            toggle.setOnCheckedChangeListener { _, checked ->
+                behavior.edit().putBoolean(key, checked).apply()
+            }
+            root.addView(toggle)
+        }
+
         root.addView(section("Микрофон"))
 
         val micStatus = caption("")
@@ -159,6 +177,8 @@ class SettingsActivity : Activity() {
         localToggle.setOnCheckedChangeListener { _, checked -> provider.localEnabled = checked }
         root.addView(localToggle)
 
+        val refreshAll = mutableListOf<() -> Unit>()
+
         ModelCatalog.models.forEach { model ->
             val bundled = BundledModel.isBundled(this, model)
             root.addView(
@@ -181,12 +201,13 @@ class SettingsActivity : Activity() {
                     else -> "Не скачана"
                 }
             }
+            refreshAll.add(refreshState)
             refreshState()
             root.addView(state)
 
             root.addView(button("Выбрать") {
                 provider.localModelId = model.id
-                refreshState()
+                refreshAll.forEach { it() }
             })
 
             if (bundled) {

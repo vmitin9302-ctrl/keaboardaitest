@@ -44,14 +44,23 @@ object ModelCatalog {
 
     fun byId(id: String?): LocalModel = models.firstOrNull { it.id == id } ?: models.last()
 
-    /** Чат-шаблон Qwen: <|im_start|>роль ... <|im_end|>. */
+    /** Чат-шаблон Qwen: <|im_start|>роль ... <|im_end|>. Маркеры в тексте экранируются. */
     fun buildChatPrompt(userText: String): String = buildString {
         append("<|im_start|>system\n")
         append("Ты помощник в клавиатуре. Отвечай кратко, только нужным текстом, без пояснений.")
         append("<|im_end|>\n")
         append("<|im_start|>user\n")
-        append(userText)
+        append(escapeSpecialTokens(userText))
         append("<|im_end|>\n")
         append("<|im_start|>assistant\n")
     }
+
+    /**
+     * Выделенный в чужом приложении текст может содержать служебные маркеры шаблона.
+     * Заменяем их на визуально похожие символы, чтобы промпт нельзя было «переписать».
+     */
+    fun escapeSpecialTokens(text: String): String =
+        text.replace("<|im_start|>", "‹|im_start|›")
+            .replace("<|im_end|>", "‹|im_end|›")
+            .replace("<|im_sep|>", "‹|im_sep|›")
 }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import java.security.GeneralSecurityException
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -13,14 +14,56 @@ import javax.crypto.spec.GCMParameterSpec
 /**
  * Шифрование секретов ключом из AndroidKeyStore (AES-256/GCM).
  *
- * Ключ не покидает Keystore и не попадает в файлы приложения: в SharedPreferences
- * лежит только IV + шифртекст. Так хранится API-ключ пользователя.
+ * В SharedPreferences лежит только IV + шифртекст. Если ключ Keystore потерян
+ * (сброс данных, восстановление бэкапа), запись удаляется, чтобы приложение
+ * не считало, что ключ API задан.
  */
 class SecretStore(context: Context) {
 
     private val prefs = context.getSharedPreferences("keaboard_secrets", Context.MODE_PRIVATE)
 
     fun put(alias: String, value: String) {
+        try {
+            writeEncrypted(alias, value)
+        } catch (e: GeneralSecurityException) {
+            // Ключ мог быть инвалидирован: пересоздаём и пробуем ещё раз.
+            resetMasterKey()
+            writeEncrypted(alias, value)
+        }
+    }
+
+    fun get(alias: String): String? {
+        val encoded = prefs.getString(alias, null) ?: return null
+        return try {
+            val payload = Base64.decode(encoded, Base64.NO_WRAP)
+            if (payload.size < 2) {
+                prefs.edit().remove(alias).apply()
+                return null
+            }
+            val ivLength = payload[0].toInt()
+            if (ivLength <= 0 || payload.size <= 1 + ivLength) {
+                prefs.edit().remove(alias).apply()
+                return null
+            }
+            val iv = payload.copyOfRange(1, 1 + ivLength)
+            val ciphertext = payload.copyOfRange(1 + ivLength, payload.size)
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, masterKey(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+        } catch (e: Exception) {
+            // Расшифровать нельзя — значит, ключа, которым шифровали, больше нет.
+            prefs.edit().remove(alias).apply()
+            null
+        }
+    }
+
+    fun remove(alias: String) {
+        prefs.edit().remove(alias).apply()
+    }
+
+    fun has(alias: String): Boolean = !get(alias).isNullOrEmpty()
+
+    private fun writeEncrypted(alias: String, value: String) {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, masterKey())
         val ciphertext = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
@@ -32,28 +75,14 @@ class SecretStore(context: Context) {
         prefs.edit().putString(alias, Base64.encodeToString(payload, Base64.NO_WRAP)).apply()
     }
 
-    fun get(alias: String): String? {
-        val encoded = prefs.getString(alias, null) ?: return null
-        return try {
-            val payload = Base64.decode(encoded, Base64.NO_WRAP)
-            if (payload.size < 2) return null
-            val ivLength = payload[0].toInt()
-            if (ivLength <= 0 || payload.size <= 1 + ivLength) return null
-            val iv = payload.copyOfRange(1, 1 + ivLength)
-            val ciphertext = payload.copyOfRange(1 + ivLength, payload.size)
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, masterKey(), GCMParameterSpec(128, iv))
-            String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+    private fun resetMasterKey() {
+        try {
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            if (keyStore.containsAlias(MASTER_ALIAS)) keyStore.deleteEntry(MASTER_ALIAS)
         } catch (e: Exception) {
-            null
+            // нечего удалять — ключа и так нет
         }
     }
-
-    fun remove(alias: String) {
-        prefs.edit().remove(alias).apply()
-    }
-
-    fun has(alias: String): Boolean = prefs.contains(alias)
 
     @Synchronized
     private fun masterKey(): SecretKey {

@@ -8,29 +8,35 @@ package io.keaboard.ai.engine
  */
 object SwipeMatcher {
 
-    fun bestMatch(sequence: String, lexicon: Lexicon, minLength: Int = 3): String? {
+    fun bestMatch(sequence: String, lexicon: Lexicon, minLength: Int = 3): String? =
+        topMatches(sequence, lexicon, limit = 1, minLength = minLength).firstOrNull()
+
+    /** До `limit` подходящих слов, отсортированных по частоте. */
+    fun topMatches(
+        sequence: String,
+        lexicon: Lexicon,
+        limit: Int = 3,
+        minLength: Int = 3,
+    ): List<String> {
         val normalized = sequence.lowercase()
-        if (normalized.length < minLength) return null
+        if (normalized.length < minLength || limit <= 0) return emptyList()
         val first = normalized.first()
         val last = normalized.last()
 
-        var best: String? = null
-        var bestFrequency = 0
-
+        val candidates = ArrayList<Pair<String, Int>>()
         for (index in 0 until lexicon.size) {
             val word = lexicon.wordAt(index)
             if (word.length < minLength || word.length > normalized.length) continue
             if (word.first() != first || word.last() != last) continue
             if (!isSubsequence(word, normalized)) continue
-            val frequency = lexicon.frequencyAt(index)
-            if (frequency > bestFrequency ||
-                (frequency == bestFrequency && best != null && word.length > best.length)
-            ) {
-                bestFrequency = frequency
-                best = word
-            }
+            candidates.add(word to lexicon.frequencyAt(index))
         }
-        return best
+        if (candidates.isEmpty()) return emptyList()
+
+        return candidates
+            .sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenByDescending { it.first.length })
+            .take(limit)
+            .map { it.first }
     }
 
     private fun isSubsequence(word: String, sequence: String): Boolean {

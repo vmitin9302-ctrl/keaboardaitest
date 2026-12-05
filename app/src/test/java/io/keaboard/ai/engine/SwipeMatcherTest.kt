@@ -2,6 +2,7 @@ package io.keaboard.ai.engine
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SwipeMatcherTest {
@@ -46,5 +47,20 @@ class SwipeMatcherTest {
     @Test
     fun returnsNullWhenDictionaryHasNoCandidate() {
         assertNull(SwipeMatcher.bestMatch("ффыывв", lexicon))
+    }
+
+    @Test
+    fun topMatchesReturnsSeveralCandidatesByFrequency() {
+        val words = Lexicon.fromLines(listOf("пот 100", "пят 900", "пут 50"))
+        val matches = SwipeMatcher.topMatches("ппяятт", words, limit = 3)
+
+        assertEquals("пят", matches.first())
+        assertTrue(matches.size <= 3)
+    }
+
+    @Test
+    fun topMatchesRespectsLimit() {
+        val matches = SwipeMatcher.topMatches("ппррииииввеетт", lexicon, limit = 1)
+        assertEquals(listOf("привет"), matches)
     }
 }

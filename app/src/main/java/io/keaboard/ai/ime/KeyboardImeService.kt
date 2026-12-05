@@ -1,11 +1,15 @@
 package io.keaboard.ai.ime
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -20,6 +24,7 @@ import io.keaboard.ai.clipboard.ClipboardStore
 import io.keaboard.ai.engine.Dictionaries
 import io.keaboard.ai.engine.Lexicon
 import io.keaboard.ai.engine.PersonalModel
+import io.keaboard.ai.engine.SentenceCase
 import io.keaboard.ai.engine.SpellCorrector
 import io.keaboard.ai.engine.SwipeMatcher
 import io.keaboard.ai.llm.ChatMessage
@@ -64,6 +69,9 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     private var assistantSource: String? = null
     private var assistantReplace = false
     private var assistantOpen = false
+    private var lastOriginal: String? = null
+    private var lastCorrected: String? = null
+    private var undoUntil = 0L
 
     private val settingsPrefs by lazy {
         getSharedPreferences("keaboard_settings", Context.MODE_PRIVATE)
@@ -142,22 +150,41 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         if (theme.id != appliedThemeId) {
             setInputView(createKeyboardView())
         }
+        keyboardView?.setInputType(info?.inputType ?: 0)
+        keyboardView?.setImeAction(
+            (info?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION,
+        )
         keyboardView?.rebuild()
         updateSuggestions()
+        requestAutoShift()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val theme = ThemeResolver.resolve(
+            this,
+            settingsPrefs.getString(Themes.PREF_THEME, Themes.AUTO),
+        )
+        if (theme.id != appliedThemeId) {
+            setInputView(createKeyboardView())
+        }
     }
 
     /** Пароли и поля с запретом обучения: не учим слова, не подсказываем, не пишем в буфер. */
     private fun isSensitiveInput(info: EditorInfo?): Boolean {
         if (info == null) return false
-        val isText = info.inputType and EditorInfo.TYPE_MASK_CLASS == EditorInfo.TYPE_CLASS_TEXT
+        val inputClass = info.inputType and EditorInfo.TYPE_MASK_CLASS
         val variation = info.inputType and EditorInfo.TYPE_MASK_VARIATION
-        val password = isText && (
+
+        val textPassword = inputClass == EditorInfo.TYPE_CLASS_TEXT && (
             variation == EditorInfo.TYPE_TEXT_VARIATION_PASSWORD ||
                 variation == EditorInfo.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
                 variation == EditorInfo.TYPE_TEXT_VARIATION_WEB_PASSWORD
             )
+        val numberPassword = inputClass == EditorInfo.TYPE_CLASS_NUMBER &&
+            variation == EditorInfo.TYPE_NUMBER_VARIATION_PASSWORD
         val noLearning = info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
-        return password || noLearning
+        return textPassword || numberPassword || noLearning
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -200,6 +227,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboardListener?.let { clipboard.removePrimaryClipChangedListener(it) }
         clipboardListener = null
+        personal.flush()
         if (::localEngine.isInitialized) localEngine.unload()
         super.onDestroy()
     }
@@ -214,10 +242,30 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         }
         connection.commitText(text, 1)
         updateSuggestions()
+        requestAutoShift()
     }
 
     override fun onDeleteBackward() {
         val connection = currentInputConnection ?: return
+
+        // Откат автокоррекции: сразу после исправления Backspace возвращает как было.
+        val original = lastOriginal
+        val corrected = lastCorrected
+        if (original != null && corrected != null && System.currentTimeMillis() < undoUntil) {
+            val expected = "$corrected "
+            val before = connection.getTextBeforeCursor(expected.length, 0)?.toString()
+            if (before == expected) {
+                connection.deleteSurroundingText(expected.length, 0)
+                connection.commitText(original, 1)
+                lastOriginal = null
+                lastCorrected = null
+                updateSuggestions()
+                return
+            }
+        }
+        lastOriginal = null
+        lastCorrected = null
+
         val selected = connection.getSelectedText(0)
         if (!selected.isNullOrEmpty()) {
             connection.commitText("", 1)
@@ -235,6 +283,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
             connection.deleteSurroundingText(count, 0)
         }
         updateSuggestions()
+        requestAutoShift()
     }
 
     override fun onEnter() {
@@ -269,10 +318,15 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     override fun onSwipeGesture(sequence: String) {
         val language = if (russian) Dictionaries.RU else Dictionaries.EN
         val lexicon = lexicons[language] ?: return
-        val word = SwipeMatcher.bestMatch(sequence, lexicon) ?: return
+        val matches = SwipeMatcher.topMatches(sequence, lexicon, SWIPE_ALTERNATIVES)
+        val word = matches.firstOrNull() ?: return
         currentInputConnection?.commitText("$word ", 1)
         personal.recordWord(word)
+        if (matches.size > 1) {
+            keyboardView?.showHint("Свайп: " + matches.drop(1).joinToString(", "))
+        }
         updateSuggestions()
+        requestAutoShift()
     }
 
     override fun onMoveCursor(delta: Int) {
@@ -457,17 +511,31 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
 
     private fun commitSpace(connection: InputConnection) {
         val before = connection.getTextBeforeCursor(64, 0)?.toString().orEmpty()
+
+        // Двойной пробел после буквы или цифры превращается в «. ».
+        val sentence = SentenceCase.doubleSpaceReplacement(before)
+        if (sentence != null && !sensitiveInput) {
+            connection.deleteSurroundingText(1, 0)
+            connection.commitText(sentence, 1)
+            updateSuggestions()
+            requestAutoShift()
+            return
+        }
+
         val current = before.takeLastWhile { isWordChar(it) }
         val previous = before.dropLastWhile { isWordChar(it) }.trimEnd().takeLastWhile { isWordChar(it) }
 
         if (current.isNotEmpty() && !sensitiveInput) {
-            val fixed = corrector()?.correct(current, personal)
+            val fixed = if (autocorrectEnabled()) corrector()?.correct(current, personal) else null
             if (fixed != null && !fixed.equals(current, ignoreCase = true)) {
                 connection.deleteSurroundingText(current.length, 0)
                 connection.commitText(fixed, 1)
                 personal.recordWord(fixed)
                 personal.recordPair(previous, fixed)
                 keyboardView?.showHint("Исправлено: $fixed")
+                lastOriginal = current
+                lastCorrected = fixed
+                undoUntil = System.currentTimeMillis() + UNDO_WINDOW_MS
             } else {
                 personal.recordWord(current)
                 personal.recordPair(previous, current)
@@ -476,6 +544,34 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
 
         connection.commitText(" ", 1)
         updateSuggestions()
+        requestAutoShift()
+    }
+
+    private fun autocorrectEnabled(): Boolean = settingsPrefs.getBoolean(PREF_AUTOCORRECT, true)
+
+    private fun autocapEnabled(): Boolean = settingsPrefs.getBoolean(PREF_AUTOCAP, true)
+
+    /** Держим Shift включённым в начале предложения, если поле это просит. */
+    private fun requestAutoShift() {
+        val view = keyboardView ?: return
+        val info = currentInputEditorInfo
+        if (sensitiveInput || !autocapEnabled() || info == null) {
+            view.setAutoShift(false)
+            return
+        }
+        val flags = info.inputType and EditorInfo.TYPE_MASK_CLASS
+        if (flags != EditorInfo.TYPE_CLASS_TEXT) {
+            view.setAutoShift(false)
+            return
+        }
+        val capSentences = info.inputType and EditorInfo.TYPE_TEXT_FLAG_CAP_SENTENCES != 0
+        val capWords = info.inputType and EditorInfo.TYPE_TEXT_FLAG_CAP_WORDS != 0
+        if (!capSentences && !capWords) {
+            view.setAutoShift(false)
+            return
+        }
+        val before = currentInputConnection?.getTextBeforeCursor(64, 0)?.toString().orEmpty()
+        view.setAutoShift(SentenceCase.shouldCapitalize(before))
     }
 
     private fun currentWordBefore(connection: InputConnection): String =
@@ -491,10 +587,22 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val clip = clipboard.primaryClip ?: return
         if (clip.itemCount == 0) return
+        if (isSensitiveClip(clip)) return
         val text = clip.getItemAt(0).coerceToText(this)?.toString() ?: return
         if (text.isBlank()) return
         clipboardStore.add(text)
         keyboardView?.showHint("Скопировано в историю")
+    }
+
+    /** Менеджеры паролей помечают 2FA-коды и пароли флагом SENSITIVE. */
+    private fun isSensitiveClip(clip: ClipData): Boolean {
+        val extras = clip.description.extras ?: return false
+        val key = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ClipDescription.EXTRA_IS_SENSITIVE
+        } else {
+            LEGACY_SENSITIVE_KEY
+        }
+        return extras.getBoolean(key, false)
     }
 
     // ------------------------------------------------------------------ голос
@@ -561,5 +669,10 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         const val SUGGESTION_LIMIT = 3
         const val LOCAL_MAX_TOKENS = 160
         const val MAX_SOURCE_CHARS = 1500
+        const val SWIPE_ALTERNATIVES = 3
+        const val UNDO_WINDOW_MS = 4000L
+        const val PREF_AUTOCORRECT = "autocorrect"
+        const val PREF_AUTOCAP = "autocap"
+        const val LEGACY_SENSITIVE_KEY = "android.content.extra.IS_SENSITIVE"
     }
 }
