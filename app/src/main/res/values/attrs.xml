@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <attr name="kbBackground" format="color" />
+    <attr name="kbKey" format="color" />
+    <attr name="kbKeySpecial" format="color" />
+    <attr name="kbText" format="color" />
+    <attr name="kbAccent" format="color" />
+    <attr name="kbOnAccent" format="color" />
+    <attr name="kbRipple" format="color" />
+    <attr name="kbTrail" format="color" />
+</resources>

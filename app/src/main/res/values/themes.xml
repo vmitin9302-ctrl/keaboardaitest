@@ -1,6 +1,54 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+
+    <!-- Базовая палитра: светлая. Остальные темы наследуются и переопределяют цвета. -->
+    <style name="Theme.Keaboard" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="kbBackground">#F1F2F4</item>
+        <item name="kbKey">#FFFFFF</item>
+        <item name="kbKeySpecial">#E3E5E8</item>
+        <item name="kbText">#1B1C1E</item>
+        <item name="kbAccent">#2B6EF3</item>
+        <item name="kbOnAccent">#FFFFFF</item>
+        <item name="kbRipple">#332B6EF3</item>
+        <item name="kbTrail">#B32B6EF3</item>
         <item name="android:colorAccent">@color/kb_accent</item>
     </style>
+
+    <style name="Theme.Keaboard.Light" parent="Theme.Keaboard" />
+
+    <style name="Theme.Keaboard.Dark" parent="Theme.Keaboard">
+        <item name="kbBackground">#1D1E21</item>
+        <item name="kbKey">#2C2D31</item>
+        <item name="kbKeySpecial">#3A3B40</item>
+        <item name="kbText">#ECEDEF</item>
+        <item name="kbAccent">#5B8CFF</item>
+        <item name="kbOnAccent">#101114</item>
+        <item name="kbRipple">#405B8CFF</item>
+        <item name="kbTrail">#B35B8CFF</item>
+    </style>
+
+    <style name="Theme.Keaboard.Ocean" parent="Theme.Keaboard">
+        <item name="kbBackground">#122436</item>
+        <item name="kbKey">#1E3A55</item>
+        <item name="kbKeySpecial">#2A4A69</item>
+        <item name="kbText">#E8F1F8</item>
+        <item name="kbAccent">#3EC1D3</item>
+        <item name="kbOnAccent">#06222B</item>
+        <item name="kbRipple">#403EC1D3</item>
+        <item name="kbTrail">#B33EC1D3</item>
+    </style>
+
+    <style name="Theme.Keaboard.Sand" parent="Theme.Keaboard">
+        <item name="kbBackground">#F6EFE6</item>
+        <item name="kbKey">#FFFBF5</item>
+        <item name="kbKeySpecial">#E8DCCB</item>
+        <item name="kbText">#3A2E22</item>
+        <item name="kbAccent">#C97B3D</item>
+        <item name="kbOnAccent">#FFFFFF</item>
+        <item name="kbRipple">#40C97B3D</item>
+        <item name="kbTrail">#B3C97B3D</item>
+    </style>
+
+    <style name="AppTheme" parent="Theme.Keaboard.Light" />
+
 </resources>

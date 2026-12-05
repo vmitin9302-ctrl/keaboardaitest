@@ -32,6 +32,8 @@ import io.keaboard.ai.llm.local.ModelDownloader
 import io.keaboard.ai.settings.SettingsActivity
 import io.keaboard.ai.ui.AssistantMode
 import io.keaboard.ai.ui.KeyboardView
+import io.keaboard.ai.ui.ThemeResolver
+import io.keaboard.ai.ui.Themes
 
 /**
  * IME-сервис: связывает системный InputMethodService с нашим View.
@@ -55,6 +57,11 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     private var russian = true
     private var dictionariesLoading = false
     private var speechRecognizer: SpeechRecognizer? = null
+    private var appliedThemeId: String? = null
+
+    private val settingsPrefs by lazy {
+        getSharedPreferences("keaboard_settings", Context.MODE_PRIVATE)
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -92,16 +99,31 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
 
     // ------------------------------------------------------------------ жизненный цикл
 
-    override fun onCreateInputView(): View {
-        val view = KeyboardView(this)
+    override fun onCreateInputView(): View = createKeyboardView()
+
+    /** Тема применяется через ContextThemeWrapper: View и его дети читают атрибуты стиля. */
+    private fun createKeyboardView(): KeyboardView {
+        val theme = ThemeResolver.resolve(
+            this,
+            settingsPrefs.getString(Themes.PREF_THEME, Themes.AUTO),
+        )
+        val view = KeyboardView(this, theme)
         view.listener = this
         view.clipboardStore = clipboardStore
         keyboardView = view
+        appliedThemeId = theme.id
         return view
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        val theme = ThemeResolver.resolve(
+            this,
+            settingsPrefs.getString(Themes.PREF_THEME, Themes.AUTO),
+        )
+        if (theme.id != appliedThemeId) {
+            setInputView(createKeyboardView())
+        }
         keyboardView?.rebuild()
         updateSuggestions()
     }

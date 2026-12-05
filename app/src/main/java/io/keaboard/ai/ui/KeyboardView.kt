@@ -3,11 +3,16 @@ package io.keaboard.ai.ui
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
-import android.graphics.drawable.GradientDrawable
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
 import android.util.TypedValue
+import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -15,6 +20,7 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import io.keaboard.ai.R
 import io.keaboard.ai.clipboard.ClipboardStore
 import kotlin.math.abs
 
@@ -27,13 +33,12 @@ object AssistantMode {
 }
 
 /**
- * Вся клавиатура строится программно.
- *
- * Внутри: раскладки RU/EN/символы, цифровой ряд, строка подсказок, панель буфера,
- * панель эмодзи и каомодзи, панель помощника, темы, свайп-ввод по буквам,
- * перетаскивание курсора по пробелу и голосовой ввод по долгому нажатию.
+ * Клавиатура целиком строится программно, но оформление берётся из темы:
+ * цвета — атрибуты стиля, фон клавиш — ripple-drawable. Код не знает палитру,
+ * поэтому новая тема добавляется одним XML-файлом.
  */
-class KeyboardView(context: Context) : LinearLayout(context) {
+@SuppressLint("ViewConstructor")
+class KeyboardView(context: Context, theme: KeyTheme) : LinearLayout(context) {
 
     interface Listener {
         fun onCommit(text: String)
@@ -54,13 +59,16 @@ class KeyboardView(context: Context) : LinearLayout(context) {
     var listener: Listener? = null
     var clipboardStore: ClipboardStore? = null
 
+    /** Отдельный контекст с темой: из него читаются атрибуты и drawable. */
+    private val ui: Context = ContextThemeWrapper(context, theme.styleRes)
+    private val colors: Colors = readColors(ui)
+
     private val prefs: SharedPreferences =
         context.getSharedPreferences("keaboard_settings", Context.MODE_PRIVATE)
-    private val body = LinearLayout(context)
-    private val suggestionRow = LinearLayout(context)
+    private val body = LinearLayout(ui)
+    private val suggestionRow = LinearLayout(ui)
     private val handler = Handler(Looper.getMainLooper())
 
-    private var theme: KeyTheme = Themes.light
     private var topBar: View? = null
 
     private var suggestions: List<String> = emptyList()
@@ -79,16 +87,27 @@ class KeyboardView(context: Context) : LinearLayout(context) {
     private var assistantStatusView: TextView? = null
 
     private val keyViews = ArrayList<Pair<View, String>>()
+    private val letterKeys = ArrayList<Pair<TextView, String>>()
+    private var shiftKey: TextView? = null
+
     private var swipeStartX = 0f
     private var swipeStartY = 0f
     private var swipeActive = false
     private var swipeDownOnSpace = false
     private val swipeSequence = StringBuilder()
+    private var originX = 0f
+    private var originY = 0f
+
+    private val trailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val trailPath = Path()
 
     init {
         orientation = VERTICAL
-        theme = resolveTheme()
-        setBackgroundColor(theme.background)
+        setBackgroundColor(colors.background)
         installTopBar()
         body.orientation = VERTICAL
         addView(body, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -97,17 +116,8 @@ class KeyboardView(context: Context) : LinearLayout(context) {
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        val updated = resolveTheme()
-        if (updated != theme) {
-            theme = updated
-            setBackgroundColor(theme.background)
-            installTopBar()
-        }
         rebuild()
     }
-
-    private fun resolveTheme(): KeyTheme =
-        ThemeResolver.resolve(context, prefs.getString(Themes.PREF_THEME, Themes.AUTO))
 
     private fun installTopBar() {
         topBar?.let { removeView(it) }
@@ -119,7 +129,7 @@ class KeyboardView(context: Context) : LinearLayout(context) {
     // ---------------------------------------------------------------- верхняя панель
 
     private fun buildTopBar(): View {
-        val bar = LinearLayout(context)
+        val bar = LinearLayout(ui)
         bar.orientation = HORIZONTAL
         bar.gravity = Gravity.CENTER_VERTICAL
         bar.setPadding(dp(4), 0, dp(4), 0)
@@ -141,11 +151,11 @@ class KeyboardView(context: Context) : LinearLayout(context) {
     private fun chipParams(): LayoutParams = LayoutParams(dp(36), dp(30))
 
     private fun topChip(label: String, onClick: () -> Unit): TextView {
-        val view = TextView(context)
+        val view = TextView(ui)
         view.text = label
         view.gravity = Gravity.CENTER
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-        view.setTextColor(theme.text)
+        view.setTextColor(colors.text)
         view.isClickable = true
         view.isFocusable = false
         view.setOnClickListener { onClick() }
@@ -177,10 +187,10 @@ class KeyboardView(context: Context) : LinearLayout(context) {
         suggestionRow.removeAllViews()
         val transient = hintText
         if (transient != null || suggestions.isEmpty()) {
-            val hint = TextView(context)
+            val hint = TextView(ui)
             hint.text = transient ?: DEFAULT_HINT
             hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            hint.setTextColor(theme.text)
+            hint.setTextColor(colors.text)
             hint.alpha = 0.75f
             hint.isSingleLine = true
             hint.ellipsize = TextUtils.TruncateAt.END
@@ -194,10 +204,10 @@ class KeyboardView(context: Context) : LinearLayout(context) {
         }
 
         suggestions.take(3).forEach { word ->
-            val chip = TextView(context)
+            val chip = TextView(ui)
             chip.text = word
             chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            chip.setTextColor(theme.accent)
+            chip.setTextColor(colors.accent)
             chip.gravity = Gravity.CENTER
             chip.isSingleLine = true
             chip.ellipsize = TextUtils.TruncateAt.END
@@ -212,9 +222,14 @@ class KeyboardView(context: Context) : LinearLayout(context) {
     fun rebuild() {
         body.removeAllViews()
         keyViews.clear()
+        letterKeys.clear()
+        shiftKey = null
 
         if (prefs.getBoolean(PREF_NUMBER_ROW, false) && !symbolsPage) {
-            addRow(body, KeyboardLayouts.NUMBERS.map { KeySpec(it, special = true) })
+            addKeyRow(
+                body,
+                KeyboardLayouts.NUMBERS.map { KeySpec(it, special = true) },
+            )
         }
 
         val rows: List<List<String>> = when {
@@ -222,27 +237,100 @@ class KeyboardView(context: Context) : LinearLayout(context) {
             russian -> KeyboardLayouts.RU
             else -> KeyboardLayouts.EN
         }
-        val upper = shifted || capsLock
-        rows.forEach { row ->
-            addRow(body, row.map { KeySpec(if (upper) it.uppercase() else it) })
-        }
-        addRow(
-            body,
-            bottomRow(),
-            weights = listOf(1f, 1f, 1.1f, 1f, 3.4f, 1f, 1.1f, 1.2f),
-        )
+        rows.forEach { addLetterRow(body, it) }
+        addBottomRow()
     }
 
-    private fun bottomRow(): List<KeySpec> = listOf(
-        KeySpec(SHIFT, special = true, active = shifted || capsLock),
-        KeySpec(GLOBE, special = true),
-        KeySpec(SYM, special = true),
-        KeySpec(",", special = false),
-        KeySpec(SPACE, special = true),
-        KeySpec(".", special = false),
-        KeySpec(BACKSPACE, special = true),
-        KeySpec(ENTER, special = true, accent = true),
-    )
+    private fun addLetterRow(container: LinearLayout, letters: List<String>) {
+        val row = newRow(container)
+        val upper = shifted || capsLock
+        letters.forEach { base ->
+            val key = makeKey(KeySpec(if (upper) base.uppercase() else base))
+            addToRow(row, key)
+            keyViews.add(key to base)
+            letterKeys.add(key to base)
+            key.setOnClickListener { onKey(base) }
+        }
+    }
+
+    private fun addKeyRow(container: LinearLayout, keys: List<KeySpec>) {
+        val row = newRow(container)
+        keys.forEach { spec ->
+            val key = makeKey(spec)
+            addToRow(row, key)
+            keyViews.add(key to spec.label)
+            key.setOnClickListener { onKey(spec.label) }
+        }
+    }
+
+    private fun addBottomRow() {
+        val row = newRow(body)
+        val specs = listOf(
+            KeySpec(SHIFT, special = true, active = shifted || capsLock),
+            KeySpec(GLOBE, special = true),
+            KeySpec(SYM, special = true),
+            KeySpec(",", special = false),
+            KeySpec(SPACE, special = true),
+            KeySpec(".", special = false),
+            KeySpec(BACKSPACE, special = true),
+            KeySpec(ENTER, special = true, accent = true),
+        )
+        val weights = listOf(1f, 1f, 1.1f, 1f, 3.4f, 1f, 1.1f, 1.2f)
+
+        specs.forEachIndexed { index, spec ->
+            val key = makeKey(spec)
+            val params = LayoutParams(0, LayoutParams.MATCH_PARENT, weights[index])
+            params.setMargins(dp(2), 0, dp(2), 0)
+            key.layoutParams = params
+            row.addView(key)
+            keyViews.add(key to spec.label)
+            if (spec.label == SPACE) {
+                attachSpaceGesture(key)
+            } else {
+                key.setOnClickListener { onKey(spec.label) }
+            }
+            if (spec.label == SHIFT) shiftKey = key
+        }
+    }
+
+    private fun newRow(container: LinearLayout): LinearLayout {
+        val row = LinearLayout(ui)
+        row.orientation = HORIZONTAL
+        val params = LayoutParams(LayoutParams.MATCH_PARENT, dp(KEY_HEIGHT_DP))
+        params.topMargin = dp(4)
+        container.addView(row, params)
+        return row
+    }
+
+    private fun addToRow(row: LinearLayout, key: View) {
+        val params = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
+        params.setMargins(dp(2), 0, dp(2), 0)
+        key.layoutParams = params
+        row.addView(key)
+    }
+
+    private fun makeKey(spec: KeySpec): TextView {
+        val key = TextView(ui)
+        key.text = displayLabel(spec.label)
+        key.gravity = Gravity.CENTER
+        key.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (spec.label.length > 2) 12f else 18f)
+        key.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        key.isClickable = true
+        key.isFocusable = false
+        key.isSoundEffectsEnabled = false
+
+        val accent = spec.accent || spec.active
+        key.setTextColor(if (accent) colors.onAccent else colors.text)
+        key.setBackgroundResource(
+            when {
+                accent -> R.drawable.key_bg_accent
+                spec.special -> R.drawable.key_bg_special
+                else -> R.drawable.key_bg
+            },
+        )
+        if (spec.accent) key.elevation = dp(2).toFloat()
+        return key
+    }
 
     private data class KeySpec(
         val label: String,
@@ -250,55 +338,6 @@ class KeyboardView(context: Context) : LinearLayout(context) {
         val active: Boolean = false,
         val accent: Boolean = false,
     )
-
-    private fun addRow(container: LinearLayout, keys: List<KeySpec>, weights: List<Float>? = null) {
-        val row = LinearLayout(context)
-        row.orientation = HORIZONTAL
-        val rowParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(KEY_HEIGHT_DP))
-        rowParams.topMargin = dp(4)
-        container.addView(row, rowParams)
-
-        keys.forEachIndexed { index, spec ->
-            val key = makeKey(spec)
-            val weight = weights?.getOrNull(index) ?: 1f
-            val params = LayoutParams(0, LayoutParams.MATCH_PARENT, weight)
-            params.setMargins(dp(2), 0, dp(2), 0)
-            key.layoutParams = params
-            row.addView(key)
-            keyViews.add(key to spec.label)
-
-            if (spec.label == SPACE) {
-                attachSpaceGesture(key)
-            } else {
-                key.setOnClickListener { onKey(spec.label) }
-            }
-        }
-    }
-
-    private fun makeKey(spec: KeySpec): TextView {
-        val key = TextView(context)
-        key.text = displayLabel(spec.label)
-        key.gravity = Gravity.CENTER
-        key.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (spec.label.length > 2) 12f else 18f)
-        key.isClickable = true
-        key.isFocusable = false
-        key.isSoundEffectsEnabled = false
-
-        val accent = spec.accent || spec.active
-        key.setTextColor(if (accent) theme.onAccent else theme.text)
-
-        val background = GradientDrawable()
-        background.cornerRadius = dp(9).toFloat()
-        background.setColor(
-            when {
-                accent -> theme.accent
-                spec.special -> theme.keySpecial
-                else -> theme.key
-            },
-        )
-        key.background = background
-        return key
-    }
 
     private fun displayLabel(label: String): String = when (label) {
         SPACE -> "пробел"
@@ -322,7 +361,7 @@ class KeyboardView(context: Context) : LinearLayout(context) {
                     }
                     else -> capsLock = false
                 }
-                rebuild()
+                applyCase()
             }
 
             GLOBE -> {
@@ -347,12 +386,32 @@ class KeyboardView(context: Context) : LinearLayout(context) {
 
             else -> {
                 listener?.onCommit(label)
-                if (shifted && !capsLock) {
+                if (shifted) {
                     shifted = false
-                    rebuild()
+                    capsLock = false
+                    applyCase()
                 }
             }
         }
+    }
+
+    /** Смена регистра без пересоздания клавиш: только текст и вид Shift. */
+    private fun applyCase() {
+        val upper = shifted || capsLock
+        letterKeys.forEach { (view, base) ->
+            view.text = if (upper) base.uppercase() else base
+        }
+        updateShiftKey()
+    }
+
+    private fun updateShiftKey() {
+        val key = shiftKey ?: return
+        val active = shifted || capsLock
+        key.text = if (capsLock) "⇪" else "⇧"
+        key.setTextColor(if (active) colors.onAccent else colors.text)
+        key.setBackgroundResource(
+            if (active) R.drawable.key_bg_accent else R.drawable.key_bg_special,
+        )
     }
 
     /**
@@ -428,6 +487,11 @@ class KeyboardView(context: Context) : LinearLayout(context) {
                 swipeStartY = event.rawY
                 swipeActive = false
                 swipeSequence.setLength(0)
+                trailPath.reset()
+                val location = IntArray(2)
+                getLocationOnScreen(location)
+                originX = location[0].toFloat()
+                originY = location[1].toFloat()
                 swipeDownOnSpace = keyAt(event.rawX, event.rawY) == SPACE
             }
 
@@ -438,7 +502,7 @@ class KeyboardView(context: Context) : LinearLayout(context) {
                     val threshold = dp(SWIPE_START_DP).toFloat()
                     if (dx > threshold || dy > threshold) {
                         swipeActive = true
-                        addSwipePoint(event.rawX, event.rawY)
+                        addSwipePoint(event)
                         return true
                     }
                 }
@@ -451,20 +515,38 @@ class KeyboardView(context: Context) : LinearLayout(context) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!swipeActive) return super.onTouchEvent(event)
         when (event.actionMasked) {
-            MotionEvent.ACTION_MOVE -> addSwipePoint(event.rawX, event.rawY)
+            MotionEvent.ACTION_MOVE -> addSwipePoint(event)
             MotionEvent.ACTION_UP -> {
-                addSwipePoint(event.rawX, event.rawY)
+                addSwipePoint(event)
                 finishSwipe()
             }
-            MotionEvent.ACTION_CANCEL -> swipeActive = false
+            MotionEvent.ACTION_CANCEL -> {
+                swipeActive = false
+                trailPath.reset()
+                invalidate()
+            }
         }
         return true
     }
 
     override fun performClick(): Boolean = super.performClick()
 
-    private fun addSwipePoint(rawX: Float, rawY: Float) {
-        val label = keyAt(rawX, rawY) ?: return
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        if (swipeActive && !trailPath.isEmpty) {
+            trailPaint.strokeWidth = dp(4).toFloat()
+            trailPaint.color = colors.trail
+            canvas.drawPath(trailPath, trailPaint)
+        }
+    }
+
+    private fun addSwipePoint(event: MotionEvent) {
+        val x = event.rawX - originX
+        val y = event.rawY - originY
+        if (trailPath.isEmpty) trailPath.moveTo(x, y) else trailPath.lineTo(x, y)
+        invalidate()
+
+        val label = keyAt(event.rawX, event.rawY) ?: return
         if (label.length != 1) return
         val char = label.first().lowercaseChar()
         if (!char.isLetter()) return
@@ -476,6 +558,8 @@ class KeyboardView(context: Context) : LinearLayout(context) {
         val sequence = swipeSequence.toString()
         swipeActive = false
         swipeSequence.setLength(0)
+        trailPath.reset()
+        invalidate()
         if (sequence.length >= 3) {
             listener?.onSwipeGesture(sequence)
         }
@@ -502,28 +586,16 @@ class KeyboardView(context: Context) : LinearLayout(context) {
     private fun showEmojiPanel() {
         body.removeAllViews()
         keyViews.clear()
+        letterKeys.clear()
 
-        val header = LinearLayout(context)
-        header.orientation = HORIZONTAL
-        header.gravity = Gravity.CENTER_VERTICAL
-        header.setPadding(dp(8), 0, dp(8), 0)
-
-        val title = TextView(context)
-        title.text = "😊 Эмодзи и каомодзи"
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        title.setTextColor(theme.text)
-        header.addView(title, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-
-        val close = topChip("Готово") {
+        val header = panelHeader("😊 Эмодзи и каомодзи") {
             rebuild()
             showHint(null)
         }
-        close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        header.addView(close, LayoutParams(LayoutParams.WRAP_CONTENT, dp(28)))
         body.addView(header, LayoutParams(LayoutParams.MATCH_PARENT, dp(34)))
 
-        val scroll = ScrollView(context)
-        val container = LinearLayout(context)
+        val scroll = ScrollView(ui)
+        val container = LinearLayout(ui)
         container.orientation = VERTICAL
         scroll.addView(container)
         body.addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, dp(236)))
@@ -536,11 +608,29 @@ class KeyboardView(context: Context) : LinearLayout(context) {
         addKaomojiGrid(container, EmojiData.kaomoji)
     }
 
+    private fun panelHeader(title: String, onClose: () -> Unit): View {
+        val header = LinearLayout(ui)
+        header.orientation = HORIZONTAL
+        header.gravity = Gravity.CENTER_VERTICAL
+        header.setPadding(dp(8), 0, dp(8), 0)
+
+        val label = TextView(ui)
+        label.text = title
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        label.setTextColor(colors.text)
+        header.addView(label, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+
+        val close = topChip("Готово") { onClose() }
+        close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        header.addView(close, LayoutParams(LayoutParams.WRAP_CONTENT, dp(28)))
+        return header
+    }
+
     private fun panelCaption(text: String): TextView {
-        val view = TextView(context)
+        val view = TextView(ui)
         view.text = text
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-        view.setTextColor(theme.text)
+        view.setTextColor(colors.text)
         view.alpha = 0.6f
         view.setPadding(dp(10), dp(6), dp(10), dp(2))
         return view
@@ -548,11 +638,11 @@ class KeyboardView(context: Context) : LinearLayout(context) {
 
     private fun addEmojiGrid(container: LinearLayout, items: List<String>) {
         items.chunked(EMOJI_PER_ROW).forEach { chunk ->
-            val row = LinearLayout(context)
+            val row = LinearLayout(ui)
             row.orientation = HORIZONTAL
             container.addView(row, LayoutParams(LayoutParams.MATCH_PARENT, dp(40)))
             chunk.forEach { emoji ->
-                val cell = TextView(context)
+                val cell = TextView(ui)
                 cell.text = emoji
                 cell.gravity = Gravity.CENTER
                 cell.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
@@ -563,22 +653,22 @@ class KeyboardView(context: Context) : LinearLayout(context) {
                 row.addView(cell, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
             }
             repeat(EMOJI_PER_ROW - chunk.size) {
-                row.addView(View(context), LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+                row.addView(View(ui), LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
             }
         }
     }
 
     private fun addKaomojiGrid(container: LinearLayout, items: List<String>) {
         items.chunked(2).forEach { chunk ->
-            val row = LinearLayout(context)
+            val row = LinearLayout(ui)
             row.orientation = HORIZONTAL
             container.addView(row, LayoutParams(LayoutParams.MATCH_PARENT, dp(42)))
             chunk.forEach { kaomoji ->
-                val cell = TextView(context)
+                val cell = TextView(ui)
                 cell.text = kaomoji
                 cell.gravity = Gravity.CENTER
                 cell.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                cell.setTextColor(theme.text)
+                cell.setTextColor(colors.text)
                 cell.setPadding(dp(4), 0, dp(4), 0)
                 cell.setOnClickListener {
                     listener?.onCommit(kaomoji)
@@ -587,7 +677,7 @@ class KeyboardView(context: Context) : LinearLayout(context) {
                 row.addView(cell, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
             }
             if (chunk.size < 2) {
-                row.addView(View(context), LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+                row.addView(View(ui), LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
             }
         }
     }
@@ -597,63 +687,41 @@ class KeyboardView(context: Context) : LinearLayout(context) {
     private fun showClipboardPanel() {
         body.removeAllViews()
         keyViews.clear()
+        letterKeys.clear()
 
-        val header = LinearLayout(context)
-        header.orientation = HORIZONTAL
-        header.gravity = Gravity.CENTER_VERTICAL
-        header.setPadding(dp(8), 0, dp(8), 0)
-
-        val title = TextView(context)
-        title.text = "История копирований"
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        title.setTextColor(theme.text)
-        header.addView(title, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-
-        val clear = topChip("Очистить") {
-            clipboardStore?.clear()
-            showClipboardPanel()
-        }
-        clear.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-        header.addView(clear, LayoutParams(LayoutParams.WRAP_CONTENT, dp(28)))
-
-        val close = topChip("Готово") {
+        val header = panelHeader("История копирований") {
             rebuild()
             showHint(null)
         }
-        close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        header.addView(close, LayoutParams(LayoutParams.WRAP_CONTENT, dp(28)))
         body.addView(header, LayoutParams(LayoutParams.MATCH_PARENT, dp(34)))
 
-        val scroll = ScrollView(context)
-        val list = LinearLayout(context)
+        val scroll = ScrollView(ui)
+        val list = LinearLayout(ui)
         list.orientation = VERTICAL
         scroll.addView(list)
         body.addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, dp(170)))
 
         val items = clipboardStore?.items().orEmpty()
         if (items.isEmpty()) {
-            val empty = TextView(context)
+            val empty = TextView(ui)
             empty.text = "Пусто. Скопируйте текст — он появится здесь."
             empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            empty.setTextColor(theme.text)
+            empty.setTextColor(colors.text)
             empty.setPadding(dp(12), dp(10), dp(12), dp(10))
             list.addView(empty)
             return
         }
 
         items.take(40).forEach { item ->
-            val row = TextView(context)
+            val row = TextView(ui)
             row.text = item.replace("\n", " ").take(80)
             row.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            row.setTextColor(theme.text)
+            row.setTextColor(colors.text)
             row.setPadding(dp(10), dp(8), dp(10), dp(8))
             val params = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             params.setMargins(dp(6), dp(2), dp(6), dp(2))
             row.layoutParams = params
-            val background = GradientDrawable()
-            background.cornerRadius = dp(8).toFloat()
-            background.setColor(theme.key)
-            row.background = background
+            row.setBackgroundResource(R.drawable.key_bg)
             row.setOnClickListener {
                 listener?.onCommit(item)
                 rebuild()
@@ -673,55 +741,40 @@ class KeyboardView(context: Context) : LinearLayout(context) {
     fun showAssistantPanel(preview: String) {
         body.removeAllViews()
         keyViews.clear()
+        letterKeys.clear()
         assistantOutput.setLength(0)
 
-        val header = LinearLayout(context)
-        header.orientation = HORIZONTAL
-        header.gravity = Gravity.CENTER_VERTICAL
-        header.setPadding(dp(8), 0, dp(8), 0)
-
-        val titleView = TextView(context)
-        titleView.text = "✨ Помощник"
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        titleView.setTextColor(theme.text)
-        header.addView(titleView, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-
-        val close = topChip("Готово") {
+        val header = panelHeader("✨ Помощник") {
             listener?.onAssistantClose()
             rebuild()
             showHint(null)
         }
-        close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        header.addView(close, LayoutParams(LayoutParams.WRAP_CONTENT, dp(28)))
         body.addView(header, LayoutParams(LayoutParams.MATCH_PARENT, dp(34)))
 
-        val previewView = TextView(context)
+        val previewView = TextView(ui)
         previewView.text = if (preview.isBlank()) "Нет текста под курсором" else preview
         previewView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        previewView.setTextColor(theme.text)
+        previewView.setTextColor(colors.text)
         previewView.alpha = 0.6f
         previewView.isSingleLine = true
         previewView.ellipsize = TextUtils.TruncateAt.END
         previewView.setPadding(dp(10), 0, dp(10), dp(2))
         body.addView(previewView, LayoutParams(LayoutParams.MATCH_PARENT, dp(22)))
 
-        val scroll = ScrollView(context)
-        val outputView = TextView(context)
+        val scroll = ScrollView(ui)
+        val outputView = TextView(ui)
         outputView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-        outputView.setTextColor(theme.text)
+        outputView.setTextColor(colors.text)
         outputView.setPadding(dp(10), dp(6), dp(10), dp(6))
-        val outputBackground = GradientDrawable()
-        outputBackground.cornerRadius = dp(8).toFloat()
-        outputBackground.setColor(theme.key)
-        outputView.background = outputBackground
+        outputView.setBackgroundResource(R.drawable.key_bg)
         scroll.addView(outputView)
         body.addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, dp(120)))
         assistantOutputView = outputView
 
-        val statusView = TextView(context)
+        val statusView = TextView(ui)
         statusView.text = "Выберите действие"
         statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-        statusView.setTextColor(theme.text)
+        statusView.setTextColor(colors.text)
         statusView.alpha = 0.7f
         statusView.setPadding(dp(10), dp(2), dp(10), dp(2))
         body.addView(statusView, LayoutParams(LayoutParams.MATCH_PARENT, dp(20)))
@@ -742,7 +795,7 @@ class KeyboardView(context: Context) : LinearLayout(context) {
     }
 
     private fun addActionRow(actions: List<Pair<String, String>>) {
-        val row = LinearLayout(context)
+        val row = LinearLayout(ui)
         row.orientation = HORIZONTAL
         val params = LayoutParams(LayoutParams.MATCH_PARENT, dp(44))
         params.topMargin = dp(4)
@@ -788,6 +841,14 @@ class KeyboardView(context: Context) : LinearLayout(context) {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
+    private data class Colors(
+        val background: Int,
+        val text: Int,
+        val accent: Int,
+        val onAccent: Int,
+        val trail: Int,
+    )
+
     private companion object {
         const val PREF_NUMBER_ROW = "number_row"
         const val KEY_HEIGHT_DP = 50
@@ -805,5 +866,29 @@ class KeyboardView(context: Context) : LinearLayout(context) {
         const val ENTER = "ENTER"
         const val GLOBE = "GLOBE"
         const val SYM = "SYM"
+
+        fun readColors(context: Context): Colors {
+            val theme = context.theme
+
+            fun attr(id: Int, fallback: Int): Int {
+                val value = TypedValue()
+                if (!theme.resolveAttribute(id, value, true)) return fallback
+                return when {
+                    value.type in TypedValue.TYPE_FIRST_COLOR_INT..TypedValue.TYPE_LAST_COLOR_INT ->
+                        value.data
+
+                    value.resourceId != 0 -> context.resources.getColor(value.resourceId, theme)
+                    else -> fallback
+                }
+            }
+
+            return Colors(
+                background = attr(R.attr.kbBackground, Color.LTGRAY),
+                text = attr(R.attr.kbText, Color.BLACK),
+                accent = attr(R.attr.kbAccent, Color.BLUE),
+                onAccent = attr(R.attr.kbOnAccent, Color.WHITE),
+                trail = attr(R.attr.kbTrail, Color.BLUE),
+            )
+        }
     }
 }

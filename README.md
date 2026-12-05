@@ -195,6 +195,20 @@ app/src/test/java/.../engine/    юнит-тесты движка
 3. **Ручной прогон на устройстве**: чек-лист в конце README, плюс `adb logcat -s keaboardllm`
    для нативной части.
 
+## Оформление
+
+- цвета — атрибуты темы (`kbBackground`, `kbKey`, `kbKeySpecial`, `kbText`, `kbAccent`,
+  `kbOnAccent`, `kbRipple`, `kbTrail`) в `res/values/attrs.xml`;
+- палитры — стили `Theme.Keaboard.*` в `res/values/themes.xml`; светлая, тёмная,
+  «Океан», «Песок» плюс режим «как в системе»;
+- фон клавиш — `res/drawable/key_bg*.xml` (ripple + shape): код выбирает ресурс,
+  а не рисует цвет вручную;
+- шрифт клавиш — `sans-serif-medium`; Enter выше остальных (elevation);
+- трейл свайпа рисуется в `dispatchDraw` поверх клавиш;
+- смена регистра обновляет только текст клавиш, без пересоздания View.
+
+Новая тема — это один `<style>` с восемью атрибутами и одна строка в `Themes.all`.
+
 ## Проверка на другой машине
 
 ```powershell
