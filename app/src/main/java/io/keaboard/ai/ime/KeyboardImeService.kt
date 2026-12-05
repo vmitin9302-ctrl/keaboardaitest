@@ -27,6 +27,9 @@ import io.keaboard.ai.engine.PersonalModel
 import io.keaboard.ai.engine.SentenceCase
 import io.keaboard.ai.engine.SpellCorrector
 import io.keaboard.ai.engine.SwipeMatcher
+import io.keaboard.ai.llm.AssistantContext
+import io.keaboard.ai.llm.AssistantInsertPolicy
+import io.keaboard.ai.llm.AssistantSource
 import io.keaboard.ai.llm.ChatMessage
 import io.keaboard.ai.llm.ChatRequestBuilder
 import io.keaboard.ai.llm.OpenAiCompatibleClient
@@ -70,8 +73,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     private var appliedAppearance: String? = null
     private var sensitiveInput = false
     private var clipboardListener: ClipboardManager.OnPrimaryClipChangedListener? = null
-    private var assistantSource: String? = null
-    private var assistantReplace = false
+    private var assistantContext: AssistantContext? = null
     private var assistantOpen = false
     private var lastOriginal: String? = null
     private var lastCorrected: String? = null
@@ -395,15 +397,22 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         llmClient?.cancel()
         localEngine.cancel()
         assistantOpen = true
-        assistantSource = null
-        keyboardView?.showAssistantPanel(sourceText().take(160), providerSettings.localEnabled, providerSettings.customPresetTitle)
+        val context = captureSource()
+        assistantContext = context
+        keyboardView?.showAssistantPanel(
+            context,
+            providerSettings.localEnabled,
+            providerSettings.customPresetTitle,
+            hasClipboard(),
+        )
     }
 
     override fun onAssistantRequest(mode: String) {
         val view = keyboardView ?: return
-        val text = sourceText()
+        val context = assistantContext ?: captureSource().also { assistantContext = it }
+        val text = context.text
         if (text.isBlank()) {
-            view.assistantFailed("Нет текста: наберите или выделите его")
+            view.assistantFailed("Нет текста: наберите, выделите или возьмите из буфера")
             return
         }
 
@@ -422,12 +431,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         llmClient?.cancel()
         localEngine.cancel()
         view.assistantClear()
-        assistantSource = text
-        assistantReplace = when (mode) {
-            AssistantMode.CONTINUE -> false
-            AssistantMode.PROMPT -> providerSettings.customPromptReplace
-            else -> true
-        }
+        assistantContext = context
         val userPrompt = if (instruction.isBlank()) text else "$instruction\n\n$text"
 
         if (providerSettings.localEnabled) {
@@ -526,25 +530,62 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         )
     }
 
-    override fun onAssistantInsert() {
-        val text = keyboardView?.assistantText()?.trim().orEmpty()
-        if (text.isEmpty()) return
+    override fun onAssistantInsert(replace: Boolean) {
+        val view = keyboardView ?: return
+        val result = view.assistantText().trim()
+        if (result.isEmpty()) return
         val connection = currentInputConnection
+        val context = assistantContext ?: captureSource()
+
         if (connection != null) {
-            val source = assistantSource
-            if (assistantReplace && !source.isNullOrEmpty()) {
-                // «Переписать»/«Перевести» заменяют исходный фрагмент, а не дописывают после него.
-                val before = connection.getTextBeforeCursor(source.length, 0)?.toString()
-                if (before == source) {
-                    connection.deleteSurroundingText(source.length, 0)
+            if (replace && AssistantInsertPolicy.canReplace(context)) {
+                if (context.fromSelection) {
+                    // Если выделение ещё живо, commitText сам заменит его.
+                    connection.commitText(result, 1)
+                } else {
+                    val raw = context.rawBeforeCursor
+                    val before = connection.getTextBeforeCursor(raw.length, 0)?.toString()
+                    if (before == raw) {
+                        connection.deleteSurroundingText(raw.length, 0)
+                        connection.commitText(AssistantInsertPolicy.withIndent(raw, result), 1)
+                    } else {
+                        view.assistantFailed("Текст поля изменился — замена отменена")
+                        return
+                    }
                 }
+            } else {
+                // «Добавить»/«Продолжить»: выделение снимаем в его конец,
+                // иначе commitText затрёт выделенный фрагмент.
+                val selected = connection.getSelectedText(0)
+                if (!selected.isNullOrEmpty()) {
+                    connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
+                    connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_RIGHT))
+                }
+                connection.commitText(result, 1)
             }
-            connection.commitText(text, 1)
         }
-        assistantSource = null
+
+        assistantContext = null
         onAssistantClose()
         keyboardView?.rebuild()
         updateSuggestions()
+    }
+
+    override fun onAssistantUseClipboard() {
+        val clip = clipboardStore.entries().firstOrNull { it.text.isNotBlank() } ?: return
+        val context = AssistantContext(
+            text = clip.text.take(providerSettings.contextChars),
+            rawBeforeCursor = "",
+            fromSelection = false,
+            fromClipboard = true,
+        )
+        assistantContext = context
+        keyboardView?.showAssistantPanel(
+            context,
+            providerSettings.localEnabled,
+            providerSettings.customPresetTitle,
+            hasClipboard(),
+        )
     }
 
     override fun onAssistantStop() {
@@ -556,19 +597,26 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
 
     override fun onAssistantModeToggle() {
         providerSettings.localEnabled = !providerSettings.localEnabled
-        keyboardView?.showAssistantPanel(sourceText().take(160), providerSettings.localEnabled, providerSettings.customPresetTitle)
+        val context = assistantContext ?: captureSource().also { assistantContext = it }
+        keyboardView?.showAssistantPanel(
+            context,
+            providerSettings.localEnabled,
+            providerSettings.customPresetTitle,
+            hasClipboard(),
+        )
     }
 
     override fun onAssistantRole(title: String, instruction: String) {
         providerSettings.customPresetTitle = title
         providerSettings.customPresetInstruction = instruction
-        val text = sourceText()
+        val context = assistantContext ?: captureSource().also { assistantContext = it }
         keyboardView?.showAssistantPanel(
-            text.take(160),
+            context,
             providerSettings.localEnabled,
             title,
+            hasClipboard(),
         )
-        if (text.isBlank()) {
+        if (context.text.isBlank()) {
             keyboardView?.assistantFailed("Роль «$title» выбрана — наберите текст")
             return
         }
@@ -580,20 +628,53 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         llmClient = null
         if (::localEngine.isInitialized) localEngine.cancel()
         assistantOpen = false
+        assistantContext = null
     }
 
     override fun onStopVoiceInput() {
         stopVoice()
     }
 
-    /** Выделенный текст или всё до курсора, но не больше лимита: длинный промпт = OOM. */
-    private fun sourceText(): String {
-        val connection = currentInputConnection ?: return ""
-        val selected = connection.getSelectedText(0)?.toString()
-        val limit = providerSettings.contextChars
-        if (!selected.isNullOrBlank()) return selected.trim().take(limit)
-        return connection.getTextBeforeCursor(limit, 0)?.toString().orEmpty().trim()
+    override fun onEditorCommand(command: String, shift: Boolean) {
+        val connection = currentInputConnection ?: return
+        when (command) {
+            "select_all" -> connection.performContextMenuAction(android.R.id.selectAll)
+            "copy" -> connection.performContextMenuAction(android.R.id.copy)
+            "cut" -> connection.performContextMenuAction(android.R.id.cut)
+            "paste" -> connection.performContextMenuAction(android.R.id.paste)
+            "home" -> sendEditorKey(connection, KeyEvent.KEYCODE_MOVE_HOME, shift)
+            "left" -> sendEditorKey(connection, KeyEvent.KEYCODE_DPAD_LEFT, shift)
+            "up" -> sendEditorKey(connection, KeyEvent.KEYCODE_DPAD_UP, shift)
+            "down" -> sendEditorKey(connection, KeyEvent.KEYCODE_DPAD_DOWN, shift)
+            "right" -> sendEditorKey(connection, KeyEvent.KEYCODE_DPAD_RIGHT, shift)
+            "end" -> sendEditorKey(connection, KeyEvent.KEYCODE_MOVE_END, shift)
+            "delete_word" -> {
+                val before = connection.getTextBeforeCursor(64, 0)?.toString().orEmpty()
+                val count = before.takeLastWhile { !it.isWhitespace() }.length
+                if (count > 0) connection.deleteSurroundingText(count, 0)
+            }
+        }
+        updateSuggestions()
     }
+
+    private fun sendEditorKey(connection: InputConnection, keyCode: Int, shift: Boolean) {
+        val meta = if (shift) KeyEvent.META_SHIFT_ON else 0
+        connection.sendKeyEvent(KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, keyCode, 0, meta))
+        connection.sendKeyEvent(KeyEvent(0L, 0L, KeyEvent.ACTION_UP, keyCode, 0, meta))
+    }
+
+    /** Источник: выделение → сырой текст до курсора → первый непустой буфер. */
+    private fun captureSource(): AssistantContext {
+        val connection = currentInputConnection
+        val limit = providerSettings.contextChars
+        val selected = connection?.getSelectedText(0)?.toString()
+        val before = connection?.getTextBeforeCursor(limit, 0)?.toString()
+        val clip = clipboardStore.entries().firstOrNull { it.text.isNotBlank() }?.text
+        return AssistantSource.capture(selected, before, clip, limit)
+    }
+
+    private fun hasClipboard(): Boolean =
+        clipboardStore.entries().any { it.text.isNotBlank() }
 
     // -------------------------------------------------------------- подсказки
 

@@ -26,6 +26,7 @@ import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
@@ -63,6 +64,10 @@ class SettingsActivity : Activity() {
     private lateinit var prefs: SharedPreferences
     private lateinit var provider: ProviderSettings
     private lateinit var root: LinearLayout
+    private lateinit var activeContainer: LinearLayout
+    private lateinit var tabContents: List<LinearLayout>
+    private lateinit var tabScrolls: List<ScrollView>
+    private lateinit var tabButtons: List<TextView>
 
     private var dark = false
 
@@ -118,33 +123,94 @@ class SettingsActivity : Activity() {
 
         root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
-        root.setPadding(dp(16), dp(16), dp(16), dp(24))
+        root.setPadding(dp(16), dp(16), dp(16), dp(8))
         root.setBackgroundColor(windowColor)
 
         root.addView(title("Keaboard AI"))
         root.addView(caption("Локальная клавиатура с on-device LLM: раскладка, подсказки, буфер, голос и помощник."))
 
+        val names = listOf("Клавиатура", "Темы", "Нейросеть", "Модели")
+        val tabBar = LinearLayout(this)
+        tabBar.orientation = LinearLayout.HORIZONTAL
+        tabBar.background = cardBackground()
+        tabBar.setPadding(dp(4), dp(4), dp(4), dp(4))
+        root.addView(
+            tabBar,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44)),
+        )
+
+        val pager = FrameLayout(this)
+        root.addView(
+            pager,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f),
+        )
+
+        val contents = ArrayList<LinearLayout>(4)
+        val scrolls = ArrayList<ScrollView>(4)
+        repeat(4) {
+            val scroll = ScrollView(this)
+            scroll.isFillViewport = true
+            val content = LinearLayout(this)
+            content.orientation = LinearLayout.VERTICAL
+            content.setPadding(0, dp(8), 0, dp(24))
+            scroll.addView(content)
+            pager.addView(scroll, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            scrolls.add(scroll)
+            contents.add(content)
+        }
+        tabContents = contents
+        tabScrolls = scrolls
+        tabButtons = names.mapIndexed { index, name ->
+            val tab = TextView(this)
+            tab.text = name
+            tab.gravity = Gravity.CENTER
+            tab.setTextSize(13.5f)
+            tab.isClickable = true
+            tab.setPadding(dp(4), 0, dp(4), 0)
+            tab.setOnClickListener { selectTab(index) }
+            tabBar.addView(tab, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+            tab
+        }
+        selectTab(0)
+
+        activeContainer = contents[0]
         buildKeyboardCard()
-        buildAppearanceCard()
-        buildBackgroundCard()
+        buildGesturesCard()
         buildBehaviorCard()
         buildSizesCard()
         buildDictionaryCard()
         buildMicCard()
         buildClipboardCard()
+        activeContainer.addView(caption("• поиск GIF и стикеров\n• трассировка свайпа по координатам\n• вынос локальной модели в отдельный процесс"))
+        activeContainer.addView(button("О программе") {
+            startActivity(Intent(this, AboutActivity::class.java))
+        })
+
+        activeContainer = contents[1]
+        buildAppearanceCard()
+        buildBackgroundCard()
+
+        activeContainer = contents[2]
         buildProviderCard()
         buildPromptCard()
         buildGenerationCard()
+
+        activeContainer = contents[3]
         buildLocalSettingsCard()
         buildModelCards()
         buildCustomModelCard()
 
-        root.addView(caption("• поиск GIF и стикеров\n• трассировка свайпа по координатам\n• вынос локальной модели в отдельный процесс"))
-        root.addView(button("О программе") { startActivity(Intent(this, AboutActivity::class.java)) })
+        setContentView(root)
+    }
 
-        val scroll = ScrollView(this)
-        scroll.addView(root)
-        setContentView(scroll)
+    private fun selectTab(index: Int) {
+        tabScrolls.forEachIndexed { i, scroll ->
+            scroll.visibility = if (i == index) View.VISIBLE else View.GONE
+        }
+        tabButtons.forEachIndexed { i, tab ->
+            tab.setTextColor(if (i == index) accentColor else secondaryColor)
+            tab.setTypeface(tab.typeface, if (i == index) Typeface.BOLD else Typeface.NORMAL)
+        }
     }
 
     override fun onDestroy() {
@@ -168,6 +234,16 @@ class SettingsActivity : Activity() {
             row(c, switchRow("Цифровой ряд над буквами", prefs.getBoolean("number_row", false)) { checked ->
                 prefs.edit().putBoolean("number_row", checked).apply()
             })
+        }
+    }
+
+    private fun buildGesturesCard() {
+        card("Жесты и фишки") { c ->
+            row(c, caption("• свайп по пробелу — перемещение курсора"))
+            row(c, caption("• удержание пробела — голосовой ввод"))
+            row(c, caption("• удержание «е» — «ё», верхнего ряда — цифры"))
+            row(c, caption("• двойной пробел — точка и пробел"))
+            row(c, caption("• Backspace сразу после автокоррекции — откат"))
         }
     }
 
@@ -1242,7 +1318,7 @@ class SettingsActivity : Activity() {
             LinearLayout.LayoutParams.WRAP_CONTENT,
         )
         params.bottomMargin = dp(10)
-        root.addView(card, params)
+        activeContainer.addView(card, params)
     }
 
     private fun row(card: LinearLayout, view: View, heightDp: Int? = null) {

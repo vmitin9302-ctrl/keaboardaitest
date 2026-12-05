@@ -30,6 +30,7 @@ import io.keaboard.ai.R
 import io.keaboard.ai.clipboard.ClipEntry
 import io.keaboard.ai.clipboard.ClipboardStore
 import io.keaboard.ai.llm.AiRoles
+import io.keaboard.ai.llm.AssistantContext
 import kotlin.math.abs
 
 /** Действия панели помощника. */
@@ -67,7 +68,8 @@ class KeyboardView(
         fun onLanguageChanged(russian: Boolean)
         fun onOpenAssistant()
         fun onAssistantRequest(mode: String)
-        fun onAssistantInsert()
+        fun onAssistantInsert(replace: Boolean)
+        fun onAssistantUseClipboard()
         fun onAssistantClose()
         fun onMoveCursor(delta: Int)
         fun onSwipeGesture(sequence: String)
@@ -75,6 +77,7 @@ class KeyboardView(
         fun onAssistantModeToggle()
         fun onAssistantStop()
         fun onAssistantRole(title: String, instruction: String)
+        fun onEditorCommand(command: String, shift: Boolean)
     }
 
     var listener: Listener? = null
@@ -96,6 +99,10 @@ class KeyboardView(
     private val handler = Handler(Looper.getMainLooper())
 
     private var topBar: View? = null
+    private var topBarTools: LinearLayout? = null
+    private var topBarExpand: TextView? = null
+    private var topBarExpanded = false
+    private var editorShift = false
 
     private var suggestions: List<String> = emptyList()
     private var hintText: String? = null
@@ -111,7 +118,8 @@ class KeyboardView(
     private val assistantOutput = StringBuilder()
     private var assistantOutputView: TextView? = null
     private var assistantStatusView: TextView? = null
-    private var assistantPreview = ""
+    private var assistantContext = AssistantContext("", "", false, false)
+    private var assistantClipboardAvailable = false
     private var assistantLocalMode = false
     private var assistantCustomTitle = "Короче"
 
@@ -240,9 +248,30 @@ class KeyboardView(
         bar.gravity = Gravity.CENTER_VERTICAL
         bar.setPadding(dp(4), 0, dp(4), 0)
 
-        bar.addView(iconChip(R.drawable.ic_kb_clipboard, "Буфер обмена") { showClipboardPanel() }, chipParams())
-        bar.addView(iconChip(R.drawable.ic_kb_emoji, "Эмодзи") { showEmojiPanel() }, chipParams())
-        bar.addView(iconChip(R.drawable.ic_kb_sparkles, "Помощник") { listener?.onOpenAssistant() }, chipParams())
+        val tools = LinearLayout(ui)
+        tools.orientation = HORIZONTAL
+        tools.gravity = Gravity.CENTER_VERTICAL
+        tools.addView(iconChip(R.drawable.ic_kb_clipboard, "Буфер обмена") { showClipboardPanel() }, chipParams())
+        tools.addView(iconChip(R.drawable.ic_kb_emoji, "Эмодзи") { showEmojiPanel() }, chipParams())
+        tools.addView(iconChip(R.drawable.ic_kb_edit, "Редактирование текста") { showEditorPanel() }, chipParams())
+        tools.addView(iconChip(R.drawable.ic_kb_sparkles, "Помощник") { listener?.onOpenAssistant() }, chipParams())
+        bar.addView(tools, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+        topBarTools = tools
+
+        val expand = TextView(ui)
+        expand.text = "›"
+        expand.gravity = Gravity.CENTER
+        expand.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+        expand.setTextColor(colors.text)
+        expand.isClickable = true
+        expand.contentDescription = "Показать или скрыть инструменты"
+        expand.visibility = View.GONE
+        expand.setOnClickListener {
+            topBarExpanded = !topBarExpanded
+            updateTopBarTools()
+        }
+        bar.addView(expand, LayoutParams(dp(32), LayoutParams.MATCH_PARENT))
+        topBarExpand = expand
 
         suggestionRow.orientation = HORIZONTAL
         suggestionRow.gravity = Gravity.CENTER_VERTICAL
@@ -252,6 +281,25 @@ class KeyboardView(
         bar.addView(iconChip(R.drawable.ic_kb_mic, "Голосовой ввод") { listener?.onStartVoiceInput() }, chipParams())
         bar.addView(iconChip(R.drawable.ic_kb_settings, "Настройки") { listener?.onOpenSettings() }, chipParams())
         return bar
+    }
+
+    /**
+     * Пока идёт набор слова, четыре инструмента слева уезжают, чтобы подсказки
+     * были шире. Стрелка «›» временно возвращает их.
+     */
+    private fun updateTopBarTools() {
+        val hasSuggestions = suggestions.isNotEmpty() && hintText == null
+        val tools = topBarTools
+        val expand = topBarExpand
+        if (!hasSuggestions) {
+            topBarExpanded = false
+            tools?.visibility = View.VISIBLE
+            expand?.visibility = View.GONE
+            return
+        }
+        expand?.visibility = View.VISIBLE
+        expand?.text = if (topBarExpanded) "‹" else "›"
+        tools?.visibility = if (topBarExpanded) View.VISIBLE else View.GONE
     }
 
     private fun chipParams(): LayoutParams = LayoutParams(dp(38), dp(34))
@@ -286,6 +334,7 @@ class KeyboardView(
     }
 
     fun setSuggestions(words: List<String>) {
+        if (suggestions != words) topBarExpanded = false
         suggestions = words
         renderSuggestions()
     }
@@ -307,6 +356,7 @@ class KeyboardView(
                 hint,
                 LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT),
             )
+            updateTopBarTools()
             return
         }
 
@@ -329,12 +379,14 @@ class KeyboardView(
             chip.setOnClickListener { listener?.onSuggestionPicked(word) }
             suggestionRow.addView(chip, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         }
+        updateTopBarTools()
     }
 
     // --------------------------------------------------------------------- клавиши
 
     fun rebuild() {
         panelOpen = false
+        editorShift = false
         cancelPendingLongPress()
         stopDeleteRepeat()
         body.removeAllViews()
@@ -1028,6 +1080,81 @@ class KeyboardView(
         return null
     }
 
+    // ------------------------------------------------------------- панель редактирования
+
+    private fun showEditorPanel() {
+        panelOpen = true
+        body.removeAllViews()
+        keyViews.clear()
+        letterKeys.clear()
+
+        val header = LinearLayout(ui)
+        header.orientation = HORIZONTAL
+        header.gravity = Gravity.CENTER_VERTICAL
+        header.setPadding(dp(8), 0, dp(8), 0)
+        val title = TextView(ui)
+        title.text = "✎ Редактирование"
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        title.setTextColor(colors.text)
+        header.addView(title, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        body.addView(header, LayoutParams(LayoutParams.MATCH_PARENT, dp(34)))
+
+        fun addRow(items: List<Triple<String, String, Boolean>>) {
+            val row = LinearLayout(ui)
+            row.orientation = HORIZONTAL
+            val params = LayoutParams(LayoutParams.MATCH_PARENT, dp(40))
+            params.topMargin = dp(3)
+            body.addView(row, params)
+            items.forEach { (label, command, accent) ->
+                val key = makeTextKey(label, special = !accent, accent = accent, sizeSp = 11.5f)
+                key.isSingleLine = true
+                key.ellipsize = TextUtils.TruncateAt.END
+                val keyParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
+                keyParams.setMargins(dp(2), 0, dp(2), 0)
+                key.layoutParams = keyParams
+                key.setOnClickListener {
+                    if (command == "done") {
+                        editorShift = false
+                        rebuild()
+                        showHint(null)
+                    } else if (command == "toggle_shift") {
+                        editorShift = !editorShift
+                        showEditorPanel()
+                    } else {
+                        listener?.onEditorCommand(command, editorShift)
+                    }
+                }
+                row.addView(key)
+            }
+        }
+
+        addRow(
+            listOf(
+                Triple("Выбрать всё", "select_all", false),
+                Triple("Копировать", "copy", false),
+                Triple("Вырезать", "cut", false),
+                Triple("Вставить", "paste", false),
+            ),
+        )
+        addRow(
+            listOf(
+                Triple("В начало", "home", false),
+                Triple("◀", "left", false),
+                Triple("▲", "up", false),
+                Triple("▼", "down", false),
+                Triple("▶", "right", false),
+                Triple("В конец", "end", false),
+            ),
+        )
+        addRow(
+            listOf(
+                Triple(if (editorShift) "Выделение: вкл" else "Выделение", "toggle_shift", editorShift),
+                Triple("⌫ Слово", "delete_word", false),
+                Triple("Готово", "done", true),
+            ),
+        )
+    }
+
     // ------------------------------------------------------------- панель эмодзи
 
     private fun showEmojiPanel() {
@@ -1312,9 +1439,15 @@ class KeyboardView(
         }
         popup.show()
     }
-    fun showAssistantPanel(preview: String, localMode: Boolean = false, customPresetTitle: String = "Короче") {
+    fun showAssistantPanel(
+        context: AssistantContext,
+        localMode: Boolean = false,
+        customPresetTitle: String = "Короче",
+        clipboardAvailable: Boolean = false,
+    ) {
         panelOpen = true
-        assistantPreview = preview
+        assistantContext = context
+        assistantClipboardAvailable = clipboardAvailable
         assistantLocalMode = localMode
         assistantCustomTitle = customPresetTitle
         body.removeAllViews()
@@ -1358,15 +1491,28 @@ class KeyboardView(
         header.addView(closeChip, LayoutParams(LayoutParams.WRAP_CONTENT, dp(28)))
         body.addView(header, LayoutParams(LayoutParams.MATCH_PARENT, dp(34)))
 
-        val previewView = TextView(ui)
-        previewView.text = if (preview.isBlank()) "Нет текста под курсором" else preview
-        previewView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        previewView.setTextColor(colors.text)
-        previewView.alpha = 0.6f
-        previewView.isSingleLine = true
-        previewView.ellipsize = TextUtils.TruncateAt.END
-        previewView.setPadding(dp(10), 0, dp(10), dp(2))
-        body.addView(previewView, LayoutParams(LayoutParams.MATCH_PARENT, dp(22)))
+        val sourceBadge = TextView(ui)
+        sourceBadge.text = assistantSourceBadge(context)
+        sourceBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        sourceBadge.setTextColor(colors.text)
+        sourceBadge.alpha = 0.75f
+        sourceBadge.isSingleLine = true
+        sourceBadge.ellipsize = TextUtils.TruncateAt.END
+        sourceBadge.setPadding(dp(10), 0, dp(10), dp(2))
+        body.addView(sourceBadge, LayoutParams(LayoutParams.MATCH_PARENT, dp(22)))
+
+        if (clipboardAvailable && !context.fromClipboard) {
+            val clipboardRow = LinearLayout(ui)
+            clipboardRow.orientation = HORIZONTAL
+            clipboardRow.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            clipboardRow.setPadding(dp(8), 0, dp(8), 0)
+            val takeClipboard = textChip("📋 Взять из буфера") {
+                listener?.onAssistantUseClipboard()
+            }
+            takeClipboard.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            clipboardRow.addView(takeClipboard, LayoutParams(LayoutParams.WRAP_CONTENT, dp(26)))
+            body.addView(clipboardRow, LayoutParams(LayoutParams.MATCH_PARENT, dp(28)))
+        }
 
         val scroll = ScrollView(ui)
         val outputView = TextView(ui)
@@ -1398,9 +1544,49 @@ class KeyboardView(
             listOf(
                 "Свой промпт" to AssistantMode.PROMPT,
                 customPresetTitle to AssistantMode.CUSTOM,
-                "Вставить" to AssistantMode.INSERT,
             ),
         )
+        addInsertRow()
+    }
+
+    /** «Заменить» и «Добавить» — два разных действия, без скрытой эвристики. */
+    private fun addInsertRow() {
+        val row = LinearLayout(ui)
+        row.orientation = HORIZONTAL
+        val params = LayoutParams(LayoutParams.MATCH_PARENT, dp(40))
+        params.topMargin = dp(4)
+        body.addView(row, params)
+
+        val actions = if (assistantContext.fromClipboard) {
+            listOf("Вставить" to false)
+        } else {
+            listOf("Заменить" to true, "Добавить" to false)
+        }
+        actions.forEach { (label, replace) ->
+            val key = makeTextKey(
+                label,
+                special = !replace,
+                accent = replace || assistantContext.fromClipboard,
+                sizeSp = 12.5f,
+            )
+            key.isSingleLine = true
+            key.ellipsize = TextUtils.TruncateAt.END
+            val keyParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
+            keyParams.setMargins(dp(2), 0, dp(2), 0)
+            key.layoutParams = keyParams
+            key.setOnClickListener { listener?.onAssistantInsert(replace) }
+            row.addView(key)
+        }
+    }
+
+    private fun assistantSourceBadge(context: AssistantContext): String {
+        val snippet = context.text.replace("\n", " ").take(80)
+        return when {
+            context.fromSelection -> "📌 Выделено: ${snippet.ifBlank { "…" }}"
+            context.fromClipboard -> "📋 Из буфера: ${snippet.ifBlank { "…" }}"
+            context.text.isNotBlank() -> "📝 Текст поля: $snippet"
+            else -> "Нет текста и пустой буфер"
+        }
     }
 
     /** 10 ролей — прямо в body панели помощника, без AlertDialog. */
@@ -1422,7 +1608,12 @@ class KeyboardView(
         header.addView(titleView, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
 
         val back = textChip("Назад") {
-            showAssistantPanel(assistantPreview, assistantLocalMode, assistantCustomTitle)
+            showAssistantPanel(
+                assistantContext,
+                assistantLocalMode,
+                assistantCustomTitle,
+                assistantClipboardAvailable,
+            )
         }
         back.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
         header.addView(back, LayoutParams(LayoutParams.WRAP_CONTENT, dp(28)))
@@ -1503,7 +1694,7 @@ class KeyboardView(
             key.layoutParams = keyParams
             key.setOnClickListener {
                 if (mode == AssistantMode.INSERT) {
-                    listener?.onAssistantInsert()
+                    listener?.onAssistantInsert(false)
                 } else {
                     listener?.onAssistantRequest(mode)
                 }

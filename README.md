@@ -119,6 +119,23 @@ Android-клавиатура (IME) в духе Яндекс.Клавиатуры
   прямо в панели помощника (без AlertDialog);
 - 5 новых юнит-тестов на KeyStyle и загрузку 10 ролей (всего 85).
 
+**Этап 9 — UX верхней панели и помощника**
+
+- `AssistantContext` + `AssistantSource`: приоритет источников — выделение → сырой текст
+  до курсора → буфер; `rawBeforeCursor` хранится без `trim()`;
+- бейдж источника в панели ✨ («📌 Выделено», «📝 Текст поля», «📋 Из буфера») и
+  кнопка «📋 Взять из буфера», если в буфере что-то есть;
+- явные действия «Заменить» и «Добавить»/«Вставить»: замена сравнивает сырой
+  фрагмент до курсора, сохраняет отступ и не трогает текст при несовпадении;
+  добавление снимает активное выделение в его конец;
+- панель редактирования: выбрать всё / копировать / вырезать / вставить,
+  home/end и стрелки, режим выделения через `META_SHIFT_ON`, удаление слова;
+- верхняя панель автоматически сворачивает инструменты при подсказках и
+  раскрывается стрелкой «›», чтобы слова были шире;
+- настройки разделены на 4 вкладки: Клавиатура, Темы, Нейросеть, Модели;
+  в «Клавиатуре» — карточка «Жесты и фишки»;
+- 8 новых юнит-тестов на AssistantContext и сохранение пробелов (всего 93).
+
 ## Требования
 
 - JDK 17;
@@ -221,6 +238,7 @@ app/src/main/java/io/keaboard/ai/
   llm/ProviderSettings.kt        base URL, модель, ключ, локальный режим, промпты, n_ctx
   llm/CloudProviders.kt          пресеты OpenRouter / OpenAI / Groq / DeepSeek / Ollama
   llm/AiRoles.kt                 10 ролей помощника из assets/ai_roles.json
+  llm/AssistantContext.kt        источник текста и политика безопасной замены
   llm/local/LlamaBridge.kt       JNI: загрузка модели, генерация, отмена
   llm/local/LocalEngine.kt       инференс на своём потоке, кэш загруженной модели
   llm/local/ModelCatalog.kt      каталог GGUF-моделей и чат-промпт
@@ -234,7 +252,7 @@ app/src/main/assets/ai_roles.json 10 готовых AI-ролей
 app/src/main/res/drawable-nodpi/ 10 фонов премиум-тем (WebP 1080×720) + иконка
 app/src/main/res/mipmap-*/       растровые иконки лаунчера (WebP, все плотности)
 app/src/main/res/mipmap-anydpi-v26/ адаптивная иконка и круглая версия
-app/src/main/res/drawable/       ic_kb_pin/unpin/trash/stop/palette
+app/src/main/res/drawable/       ic_kb_pin/unpin/trash/stop/palette/edit
 app/src/test/java/.../engine/    юнит-тесты движка
 ```
 
@@ -253,7 +271,7 @@ app/src/test/java/.../engine/    юнит-тесты движка
 1. **Машинные проверки** (минуты, без телефона):
 
 ```powershell
-.\gradlew.bat testDebugUnitTest    # 85 тестов
+.\gradlew.bat testDebugUnitTest    # 93 тестов
 .\gradlew.bat lintDebug            # информационные предупреждения, ошибок нет
 .\gradlew.bat assembleRelease      # R8 + подпись
 ```
@@ -291,7 +309,7 @@ app/src/test/java/.../engine/    юнит-тесты движка
 ## Проверка на другой машине
 
 ```powershell
-.\gradlew.bat testDebugUnitTest    # 85 тестов движка, LLM-слоя, свайпа и тем
+.\gradlew.bat testDebugUnitTest    # 93 тестов движка, LLM-слоя, свайпа и тем
 .\gradlew.bat assembleDebug        # сборка APK
 .\gradlew.bat lintDebug            # статический анализ
 ```
