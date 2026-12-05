@@ -20,6 +20,7 @@ import android.widget.TextView
 import io.keaboard.ai.R
 import io.keaboard.ai.clipboard.ClipboardStore
 import io.keaboard.ai.llm.ProviderSettings
+import io.keaboard.ai.llm.local.BundledModel
 import io.keaboard.ai.llm.local.LlamaBridge
 import io.keaboard.ai.llm.local.ModelCatalog
 import io.keaboard.ai.llm.local.ModelDownloader
@@ -159,17 +160,24 @@ class SettingsActivity : Activity() {
         root.addView(localToggle)
 
         ModelCatalog.models.forEach { model ->
-            root.addView(caption("${model.title} · ${model.sizeLabel}"))
+            val bundled = BundledModel.isBundled(this, model)
+            root.addView(
+                caption(
+                    "${model.title} · ${model.sizeLabel}" +
+                        if (bundled) " · встроена в приложение" else "",
+                ),
+            )
             root.addView(caption(model.description))
 
             val state = caption("")
             val refreshState: () -> Unit = {
-                val downloaded = downloader.isDownloaded(model)
+                val ready = downloader.isDownloaded(model)
                 val selected = provider.localModelId == model.id
                 state.text = when {
-                    downloaded && selected -> "Скачана и выбрана"
-                    downloaded -> "Скачана"
-                    selected -> "Не скачана (выбрана)"
+                    ready && selected -> "Готова и выбрана"
+                    ready -> "Готова"
+                    bundled -> "Встроена: подготовится при первом запросе"
+                    selected -> "Не готова (выбрана)"
                     else -> "Не скачана"
                 }
             }
@@ -180,10 +188,23 @@ class SettingsActivity : Activity() {
                 provider.localModelId = model.id
                 refreshState()
             })
+
+            if (bundled) {
+                root.addView(button("Подготовить сейчас") {
+                    state.text = "Копирование модели…"
+                    BundledModel.prepare(this, model) { ok ->
+                        refreshState()
+                        if (!ok) state.text = "Не удалось подготовить модель"
+                    }
+                })
+            }
+
             root.addView(button("Скачать / удалить") {
                 if (downloader.isDownloaded(model)) {
                     downloader.delete(model)
                     refreshState()
+                } else if (bundled) {
+                    state.text = "Встроена — скачивать не нужно"
                 } else {
                     state.text = getString(R.string.loading_percent, 0)
                     downloader.download(

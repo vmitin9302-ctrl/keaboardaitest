@@ -26,6 +26,7 @@ import io.keaboard.ai.llm.ChatMessage
 import io.keaboard.ai.llm.ChatRequestBuilder
 import io.keaboard.ai.llm.OpenAiCompatibleClient
 import io.keaboard.ai.llm.ProviderSettings
+import io.keaboard.ai.llm.local.BundledModel
 import io.keaboard.ai.llm.local.LocalEngine
 import io.keaboard.ai.llm.local.ModelCatalog
 import io.keaboard.ai.llm.local.ModelDownloader
@@ -69,12 +70,20 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         personal = PersonalModel(this)
         providerSettings = ProviderSettings(this)
         localEngine = LocalEngine(this)
+        prepareBundledModelIfNeeded()
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.addPrimaryClipChangedListener { captureClipboard() }
         loadDictionaries()
     }
 
     // ------------------------------------------------------------------ словари
+
+    /** Встроенную в APK модель готовим заранее, чтобы первый запрос не ждал копирования. */
+    private fun prepareBundledModelIfNeeded() {
+        if (!providerSettings.localEnabled) return
+        val model = ModelCatalog.byId(providerSettings.localModelId)
+        BundledModel.prepare(this, model) { }
+    }
 
     private fun loadDictionaries() {
         if (dictionariesLoading) return
@@ -151,6 +160,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     override fun onDestroy() {
         stopVoice()
         onAssistantClose()
+        if (::localEngine.isInitialized) localEngine.unload()
         super.onDestroy()
     }
 
@@ -257,6 +267,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         }
 
         llmClient?.cancel()
+        localEngine.cancel()
         view.assistantClear()
 
         if (providerSettings.localEnabled) {
@@ -284,10 +295,24 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     /** Офлайн-ветка: та же логика, но модель работает на устройстве. */
     private fun generateLocally(view: KeyboardView, instruction: String, text: String) {
         val model = ModelCatalog.byId(providerSettings.localModelId)
-        if (!ModelDownloader(this).isDownloaded(model)) {
-            view.assistantFailed("Модель не скачана — Настройки → Локальная модель")
+        val ready = ModelDownloader(this).isDownloaded(model) || BundledModel.isReady(this, model)
+
+        if (!ready) {
+            if (!BundledModel.isBundled(this, model)) {
+                view.assistantFailed("Модель не скачана — Настройки → Локальная модель")
+                return
+            }
+            view.assistantFailed("Готовим встроенную модель…")
+            BundledModel.prepare(this, model) { ok ->
+                if (ok) {
+                    generateLocally(view, instruction, text)
+                } else {
+                    view.assistantFailed("Не удалось подготовить встроенную модель")
+                }
+            }
             return
         }
+
         if (!localEngine.isAvailable()) {
             view.assistantFailed("Нативное ядро недоступно на этом устройстве")
             return

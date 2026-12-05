@@ -70,6 +70,11 @@ android {
         buildConfig = true
     }
 
+    androidResources {
+        // GGUF не сжимаем: копирование из assets идёт потоком, экономить на deflate незачем.
+        noCompress += "gguf"
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

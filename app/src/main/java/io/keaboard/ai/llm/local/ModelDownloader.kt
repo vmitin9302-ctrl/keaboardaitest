@@ -10,14 +10,13 @@ import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Скачивание GGUF во внутреннюю папку приложения: в APK модель не входит.
- * Пишем в .part и переименовываем только после успешной загрузки.
+ * Скачивание GGUF во внутреннюю папку приложения. Пишем в .part и переименовываем
+ * только после проверки размера: оборванная загрузка не должна считаться готовой.
  */
 class ModelDownloader(context: Context) {
 
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val running = AtomicBoolean(false)
 
     fun modelDir(): File = File(appContext.filesDir, "models").apply { mkdirs() }
 
@@ -29,6 +28,7 @@ class ModelDownloader(context: Context) {
     }
 
     fun delete(model: LocalModel): Boolean {
+        File(modelDir(), model.fileName + ".part").delete()
         val file = modelFile(model)
         return !file.exists() || file.delete()
     }
@@ -50,37 +50,48 @@ class ModelDownloader(context: Context) {
             val target = modelFile(model)
             val part = File(target.parentFile, target.name + ".part")
             try {
+                val dir = target.parentFile ?: throw IllegalStateException("Нет папки модели")
+                if (dir.usableSpace < model.sizeBytes) {
+                    throw IllegalStateException("Мало места на диске")
+                }
+
                 val connection = URL(model.url).openConnection() as HttpURLConnection
                 connection.connectTimeout = CONNECT_TIMEOUT_MS
                 connection.readTimeout = READ_TIMEOUT_MS
                 connection.instanceFollowRedirects = true
-                connection.setRequestProperty("User-Agent", "KeaboardAI/0.1")
+                connection.setRequestProperty("User-Agent", "KeaboardAI/1.0")
                 connection.connect()
 
                 val total = connection.contentLengthLong
-                connection.inputStream.use { input ->
-                    FileOutputStream(part).use { output ->
-                        val buffer = ByteArray(256 * 1024)
-                        var downloaded = 0L
-                        var lastPercent = -1
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read <= 0) break
-                            output.write(buffer, 0, read)
-                            downloaded += read
-                            if (total > 0) {
-                                val percent = ((downloaded * 100) / total).toInt()
-                                if (percent != lastPercent) {
-                                    lastPercent = percent
-                                    post { onProgress(percent) }
+                var downloaded = 0L
+                try {
+                    connection.inputStream.use { input ->
+                        FileOutputStream(part).use { output ->
+                            val buffer = ByteArray(256 * 1024)
+                            var lastPercent = -1
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read <= 0) break
+                                output.write(buffer, 0, read)
+                                downloaded += read
+                                if (total > 0) {
+                                    val percent = ((downloaded * 100) / total).toInt()
+                                    if (percent != lastPercent) {
+                                        lastPercent = percent
+                                        post { onProgress(percent) }
+                                    }
                                 }
                             }
+                            output.flush()
                         }
-                        output.flush()
                     }
+                } finally {
+                    connection.disconnect()
                 }
-                connection.disconnect()
 
+                if (total > 0 && downloaded != total) {
+                    throw IllegalStateException("Загрузка оборвалась на $downloaded из $total байт")
+                }
                 if (part.length() < MIN_SIZE_BYTES) {
                     throw IllegalStateException("Файл скачался не полностью")
                 }
@@ -111,5 +122,8 @@ class ModelDownloader(context: Context) {
         const val CONNECT_TIMEOUT_MS = 20_000
         const val READ_TIMEOUT_MS = 60_000
         const val MIN_SIZE_BYTES = 100L * 1024 * 1024
+
+        /** Одна загрузка на процесс: иначе два экземпляра пишут в один .part. */
+        val running = AtomicBoolean(false)
     }
 }
