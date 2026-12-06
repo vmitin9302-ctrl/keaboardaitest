@@ -76,6 +76,8 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     private var clipboardListener: ClipboardManager.OnPrimaryClipChangedListener? = null
     private var assistantContext: AssistantContext? = null
     private var assistantOpen = false
+    private var composingWord = ""
+    private var composingActive = false
     private var lastOriginal: String? = null
     private var lastCorrected: String? = null
     private var undoUntil = 0L
@@ -160,6 +162,9 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        currentInputConnection?.finishComposingText()
+        composingWord = ""
+        composingActive = false
         sensitiveInput = isSensitiveInput(info)
         val theme = ThemeResolver.resolve(
             this,
@@ -207,6 +212,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        currentInputConnection?.let { finishComposing(it) }
         keyboardView?.clearEffects()
         keyboardRoot?.pauseLive()
         super.onFinishInputView(finishingInput)
@@ -238,6 +244,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         candidatesEnd: Int,
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        if (composingActive) currentInputConnection?.let { composingIsValid(it) }
         updateSuggestions()
     }
 
@@ -270,13 +277,65 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
             commitSpace(connection)
             return
         }
-        connection.commitText(text, 1)
+        if (text.length == 1 && isWordChar(text[0])) {
+            composeLetter(connection, text)
+        } else {
+            finishComposing(connection)
+            connection.commitText(text, 1)
+        }
         updateSuggestions()
         requestAutoShift()
     }
 
+    /**
+     * Буква идёт в composing region, а не сразу в текст. Так системные поля
+     * корректно показывают подчёркнутое слово, а подсказки не дублируют его.
+     */
+    private fun composeLetter(connection: InputConnection, letter: String) {
+        if (!composingIsValid(connection)) {
+            composingWord = ""
+            composingActive = false
+        }
+        composingWord += letter
+        composingActive = true
+        connection.setComposingText(composingWord, 1)
+    }
+
+    private fun composingIsValid(connection: InputConnection): Boolean {
+        if (!composingActive) return false
+        val before = connection.getTextBeforeCursor(composingWord.length, 0)?.toString()
+        if (before == composingWord) return true
+        composingWord = ""
+        composingActive = false
+        return false
+    }
+
+    private fun finishComposing(connection: InputConnection) {
+        if (!composingActive) return
+        connection.finishComposingText()
+        composingWord = ""
+        composingActive = false
+    }
+
     override fun onDeleteBackward() {
         val connection = currentInputConnection ?: return
+
+        if (composingActive && composingIsValid(connection)) {
+            val next = composingWord.dropLast(1)
+            if (next.isEmpty()) {
+                connection.setComposingText("", 1)
+                connection.finishComposingText()
+                composingWord = ""
+                composingActive = false
+            } else {
+                composingWord = next
+                connection.setComposingText(next, 1)
+            }
+            updateSuggestions()
+            requestAutoShift()
+            return
+        }
+        finishComposing(connection)
 
         // Откат автокоррекции: сразу после исправления Backspace возвращает как было.
         val original = lastOriginal
@@ -318,6 +377,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
 
     override fun onEnter() {
         val connection = currentInputConnection ?: return
+        finishComposing(connection)
         val current = currentWordBefore(connection)
         if (current.isNotEmpty() && learnEnabled()) personal.recordWord(current)
         if (!sendDefaultEditorAction(true)) {
@@ -328,6 +388,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
 
     override fun onSuggestionPicked(word: String) {
         val connection = currentInputConnection ?: return
+        finishComposing(connection)
 
         // Подсказка после свайпа заменяет только что вставленное слово целиком.
         val swapped = swipeWord
@@ -357,6 +418,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
 
     override fun onLanguageChanged(russian: Boolean) {
         this.russian = russian
+        currentInputConnection?.let { finishComposing(it) }
         if (settingsPrefs.getBoolean(PREF_REMEMBER_LANGUAGE, true)) {
             settingsPrefs.edit().putBoolean(PREF_LAST_RUSSIAN, russian).apply()
         }
@@ -371,7 +433,9 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         val lexicon = lexicons[language] ?: return
         val matches = SwipeMatcher.topMatches(sequence, lexicon, SWIPE_ALTERNATIVES)
         val word = matches.firstOrNull() ?: return
-        currentInputConnection?.commitText("$word ", 1)
+        val connection = currentInputConnection ?: return
+        finishComposing(connection)
+        connection.commitText("$word ", 1)
         if (learnEnabled()) personal.recordWord(word)
         swipeWord = word
         swipeAlternatives = matches
@@ -381,6 +445,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
 
     override fun onMoveCursor(delta: Int) {
         val connection = currentInputConnection ?: return
+        finishComposing(connection)
         val keyCode = if (delta > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
         connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
         connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
@@ -539,6 +604,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         val context = assistantContext ?: captureSource()
 
         if (connection != null) {
+            finishComposing(connection)
             if (replace && AssistantInsertPolicy.canReplace(context)) {
                 if (context.fromSelection) {
                     // Если выделение ещё живо, commitText сам заменит его.
@@ -638,6 +704,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
 
     override fun onEditorCommand(command: String, shift: Boolean) {
         val connection = currentInputConnection ?: return
+        finishComposing(connection)
         when (command) {
             "select_all" -> connection.performContextMenuAction(android.R.id.selectAll)
             "copy" -> connection.performContextMenuAction(android.R.id.copy)
@@ -721,6 +788,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     }
 
     private fun commitSpace(connection: InputConnection) {
+        finishComposing(connection)
         val before = connection.getTextBeforeCursor(64, 0)?.toString().orEmpty()
 
         // Двойной пробел после буквы или цифры превращается в «. ».
