@@ -13,6 +13,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.ContextThemeWrapper
@@ -101,9 +102,6 @@ class KeyboardView(
     private val handler = Handler(Looper.getMainLooper())
 
     private var topBar: View? = null
-    private var topBarTools: LinearLayout? = null
-    private var topBarExpand: TextView? = null
-    private var topBarExpanded = false
     private var editorShift = false
 
     private var suggestions: List<String> = emptyList()
@@ -133,6 +131,7 @@ class KeyboardView(
     private var isNumeric = false
     private var imeAction = EditorInfo.IME_ACTION_NONE
     private var holdDeleting = false
+    private var lastFeedbackAt = 0L
 
     private var swipeStartX = 0f
     private var swipeStartY = 0f
@@ -233,51 +232,33 @@ class KeyboardView(
         val wrapper = LinearLayout(ui)
         wrapper.orientation = VERTICAL
 
-        val bar = buildTopBar()
-        wrapper.addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, dp(BAR_HEIGHT_DP)))
+        val suggestions = buildSuggestionsBar()
+        wrapper.addView(suggestions, LayoutParams(LayoutParams.MATCH_PARENT, dp(BAR_HEIGHT_DP)))
+
+        val tools = buildToolsBar()
+        wrapper.addView(tools, LayoutParams(LayoutParams.MATCH_PARENT, dp(TOOLS_HEIGHT_DP)))
 
         val divider = View(ui)
         divider.setBackgroundColor(withAlpha(colors.text, 24))
         wrapper.addView(divider, LayoutParams(LayoutParams.MATCH_PARENT, 1))
 
         topBar = wrapper
-        addView(wrapper, 0, LayoutParams(LayoutParams.MATCH_PARENT, dp(BAR_HEIGHT_DP) + 1))
+        addView(
+            wrapper,
+            0,
+            LayoutParams(
+                LayoutParams.MATCH_PARENT,
+                dp(BAR_HEIGHT_DP) + dp(TOOLS_HEIGHT_DP) + 1,
+            ),
+        )
     }
 
-    private fun buildTopBar(): View {
+    /** Строка подсказок: слова занимают всё место, справа — голос и настройки. */
+    private fun buildSuggestionsBar(): View {
         val bar = LinearLayout(ui)
         bar.orientation = HORIZONTAL
         bar.gravity = Gravity.CENTER_VERTICAL
         bar.setPadding(dp(4), 0, dp(4), 0)
-
-        val tools = LinearLayout(ui)
-        tools.orientation = HORIZONTAL
-        tools.gravity = Gravity.CENTER_VERTICAL
-        tools.addView(iconChip(R.drawable.ic_kb_hide, "Скрыть клавиатуру") { listener?.onHideKeyboard() }, chipParams())
-        tools.addView(iconChip(R.drawable.ic_kb_clipboard, "Буфер обмена") { showClipboardPanel() }, chipParams())
-        tools.addView(iconChip(R.drawable.ic_kb_emoji, "Эмодзи") { showEmojiPanel() }, chipParams())
-        if (prefs.getBoolean(ThemeResolver.PREF_EDITOR_ENABLED, true)) {
-            tools.addView(iconChip(R.drawable.ic_kb_edit, "Редактирование текста") { showEditorPanel() }, chipParams())
-        }
-        tools.addView(iconChip(R.drawable.ic_kb_sparkles, "Помощник") { listener?.onOpenAssistant() }, chipParams())
-        tools.addView(iconChip(R.drawable.ic_kb_palette, "Темы") { listener?.onOpenThemeGallery() }, chipParams())
-        bar.addView(tools, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
-        topBarTools = tools
-
-        val expand = TextView(ui)
-        expand.text = "›"
-        expand.gravity = Gravity.CENTER
-        expand.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
-        expand.setTextColor(colors.text)
-        expand.isClickable = true
-        expand.contentDescription = "Показать или скрыть инструменты"
-        expand.visibility = View.GONE
-        expand.setOnClickListener {
-            topBarExpanded = !topBarExpanded
-            updateTopBarTools()
-        }
-        bar.addView(expand, LayoutParams(dp(32), LayoutParams.MATCH_PARENT))
-        topBarExpand = expand
 
         suggestionRow.orientation = HORIZONTAL
         suggestionRow.gravity = Gravity.CENTER_VERTICAL
@@ -289,23 +270,30 @@ class KeyboardView(
         return bar
     }
 
-    /**
-     * Пока идёт набор слова, четыре инструмента слева уезжают, чтобы подсказки
-     * были шире. Стрелка «›» временно возвращает их.
-     */
-    private fun updateTopBarTools() {
-        val hasSuggestions = suggestions.isNotEmpty() && hintText == null
-        val tools = topBarTools
-        val expand = topBarExpand
-        if (!hasSuggestions) {
-            topBarExpanded = false
-            tools?.visibility = View.VISIBLE
-            expand?.visibility = View.GONE
-            return
+    /** Постоянная строка инструментов: меню больше не пропадает во время набора. */
+    private fun buildToolsBar(): View {
+        val tools = LinearLayout(ui)
+        tools.orientation = HORIZONTAL
+        tools.gravity = Gravity.CENTER_VERTICAL
+        tools.setPadding(dp(2), 0, dp(2), 0)
+
+        fun tool(icon: Int, description: String, onClick: () -> Unit) {
+            val view = iconChip(icon, description, onClick)
+            tools.addView(
+                view,
+                LayoutParams(0, LayoutParams.MATCH_PARENT, 1f),
+            )
         }
-        expand?.visibility = View.VISIBLE
-        expand?.text = if (topBarExpanded) "‹" else "›"
-        tools?.visibility = if (topBarExpanded) View.VISIBLE else View.GONE
+
+        tool(R.drawable.ic_kb_hide, "Скрыть клавиатуру") { listener?.onHideKeyboard() }
+        tool(R.drawable.ic_kb_clipboard, "Буфер обмена") { showClipboardPanel() }
+        tool(R.drawable.ic_kb_emoji, "Эмодзи") { showEmojiPanel() }
+        if (prefs.getBoolean(ThemeResolver.PREF_EDITOR_ENABLED, true)) {
+            tool(R.drawable.ic_kb_edit, "Редактирование текста") { showEditorPanel() }
+        }
+        tool(R.drawable.ic_kb_sparkles, "Помощник") { listener?.onOpenAssistant() }
+        tool(R.drawable.ic_kb_palette, "Темы") { listener?.onOpenThemeGallery() }
+        return tools
     }
 
     private fun chipParams(): LayoutParams = LayoutParams(dp(38), dp(34))
@@ -340,7 +328,6 @@ class KeyboardView(
     }
 
     fun setSuggestions(words: List<String>) {
-        if (suggestions != words) topBarExpanded = false
         suggestions = words
         renderSuggestions()
     }
@@ -362,7 +349,6 @@ class KeyboardView(
                 hint,
                 LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT),
             )
-            updateTopBarTools()
             return
         }
 
@@ -385,7 +371,6 @@ class KeyboardView(
             chip.setOnClickListener { listener?.onSuggestionPicked(word) }
             suggestionRow.addView(chip, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         }
-        updateTopBarTools()
     }
 
     // --------------------------------------------------------------------- клавиши
@@ -410,7 +395,7 @@ class KeyboardView(
         if (prefs.getBoolean(PREF_NUMBER_ROW, false) && !symbolsPage) {
             val row = newRow(body, NUMBER_ROW_HEIGHT_DP)
             KeyboardLayouts.NUMBERS.forEach { label ->
-                val key = makeTextKey(label, special = true, accent = false, sizeSp = 17f)
+                val key = makeTextKey(label, special = true, accent = false, sizeSp = 18f)
                 addToRow(row, key, 1f)
                 keyViews.add(key to label)
                 key.setOnClickListener { onKey(label) }
@@ -465,7 +450,7 @@ class KeyboardView(
         }
 
         letters.forEachIndexed { index, base ->
-            val key = makeTextKey(if (upper) base.uppercase() else base, special = false, accent = false, sizeSp = 19f)
+            val key = makeTextKey(if (upper) base.uppercase() else base, special = false, accent = false, sizeSp = 20f)
             addToRow(row, key, 1f)
             keyViews.add(key to base)
             letterKeys.add(key to base)
@@ -512,7 +497,7 @@ class KeyboardView(
         layout.forEach { labels ->
             val row = newRow(body)
             labels.forEach { label ->
-                val key = makeTextKey(label, special = false, accent = false, sizeSp = 22f)
+                val key = makeTextKey(label, special = false, accent = false, sizeSp = 23f)
                 addToRow(row, key, 1f)
                 keyViews.add(key to label)
                 key.setOnClickListener { onKey(label) }
@@ -520,7 +505,7 @@ class KeyboardView(
         }
 
         val bottom = newRow(body)
-        val plus = makeTextKey("+", special = true, accent = false, sizeSp = 20f)
+        val plus = makeTextKey("+", special = true, accent = false, sizeSp = 21f)
         addToRow(bottom, plus, 1f)
         keyViews.add(plus to "+")
         plus.setOnClickListener { onKey("+") }
@@ -550,7 +535,7 @@ class KeyboardView(
             else -> null
         }
         if (label != null) {
-            val key = makeTextKey(label, special = false, accent = true, sizeSp = 14f)
+            val key = makeTextKey(label, special = false, accent = true, sizeSp = 15f)
             key.setOnClickListener { onKey(ENTER) }
             return key
         }
@@ -567,12 +552,12 @@ class KeyboardView(
     private fun addBottomRow() {
         val row = newRow(body)
 
-        val sym = makeTextKey(displayLabel(SYM), special = true, accent = false, sizeSp = 14f)
+        val sym = makeTextKey(displayLabel(SYM), special = true, accent = false, sizeSp = 15f)
         addToRow(row, sym, 1.4f)
         keyViews.add(sym to SYM)
         sym.setOnClickListener { onKey(SYM) }
 
-        val comma = makeTextKey(",", special = true, accent = false, sizeSp = 18f)
+        val comma = makeTextKey(",", special = true, accent = false, sizeSp = 19f)
         addToRow(row, comma, 1f)
         keyViews.add(comma to ",")
         comma.setOnClickListener { onKey(",") }
@@ -595,7 +580,7 @@ class KeyboardView(
         keyViews.add(space to SPACE)
         attachSpaceGesture(space)
 
-        val dot = makeTextKey(".", special = true, accent = false, sizeSp = 18f)
+        val dot = makeTextKey(".", special = true, accent = false, sizeSp = 19f)
         addToRow(row, dot, 1f)
         keyViews.add(dot to ".")
         dot.setOnClickListener { onKey(".") }
@@ -687,14 +672,22 @@ class KeyboardView(
         else -> label
     }
 
-    private fun onKey(label: String) {
+    /** Отклик даём на ACTION_DOWN, а не на отпускание: клавиша ощущается быстрее. */
+    private fun playKeyFeedback(target: View) {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastFeedbackAt < 40) return
+        lastFeedbackAt = now
         if (prefs.getBoolean(PREF_SOUND, false)) {
             val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             audio?.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD)
         }
         if (prefs.getBoolean(PREF_HAPTICS, true)) {
-            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            target.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         }
+    }
+
+    private fun onKey(label: String) {
+        if (SystemClock.uptimeMillis() - lastFeedbackAt > 120) playKeyFeedback(this)
         when (label) {
             SHIFT -> {
                 when {
@@ -956,7 +949,11 @@ class KeyboardView(
                 getLocationOnScreen(location)
                 originX = location[0].toFloat()
                 originY = location[1].toFloat()
-                swipeDownOnSpace = keyAt(event.rawX, event.rawY) == SPACE
+                val downLabel = keyAt(event.rawX, event.rawY)
+                swipeDownOnSpace = downLabel == SPACE
+                if (downLabel != null) {
+                    keyViews.firstOrNull { it.second == downLabel }?.first?.let { playKeyFeedback(it) }
+                }
                 if (effectsEnabled) {
                     effects.beginSwipe(event.rawX - originX, event.rawY - originY)
                     emitKeyEffect(event.rawX, event.rawY)
@@ -1740,8 +1737,8 @@ class KeyboardView(
     fun assistantText(): String = assistantOutput.toString()
 
     private fun keyHeight(): Int = when (prefs.getString(PREF_HEIGHT, "normal")) {
-        "compact" -> 42
-        "tall" -> 52
+        "compact" -> 46
+        "tall" -> 58
         else -> KEY_HEIGHT_DP
     }
 
@@ -1772,13 +1769,14 @@ class KeyboardView(
         const val PREF_SWIPE = "swipe_enabled"
         const val PREF_LONG_PRESS = "long_press_ms"
         const val PREF_PREVIEW = "key_preview"
-        const val KEY_HEIGHT_DP = 46
-        const val NUMBER_ROW_HEIGHT_DP = 40
+        const val KEY_HEIGHT_DP = 52
+        const val NUMBER_ROW_HEIGHT_DP = 42
         const val BAR_HEIGHT_DP = 44
-        const val ROW_GAP_DP = 6
-        const val KEY_MARGIN_DP = 2
+        const val TOOLS_HEIGHT_DP = 38
+        const val ROW_GAP_DP = 4
+        const val KEY_MARGIN_DP = 1
         const val SHIFT_WEIGHT = 1.45f
-        const val PREVIEW_SIZE_DP = 44
+        const val PREVIEW_SIZE_DP = 48
         const val VOICE_HOLD_MS = 350L
         const val REPEAT_DELAY_MS = 380L
         const val REPEAT_INTERVAL_MS = 55L

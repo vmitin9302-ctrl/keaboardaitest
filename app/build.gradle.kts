@@ -21,8 +21,8 @@ android {
         applicationId = "io.keaboard.ai"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.0"
+        versionCode = 7
+        versionName = "1.7.0"
 
         ndk {
             // Локальная модель: только arm64 (все актуальные телефоны), сборка вдвое быстрее.
