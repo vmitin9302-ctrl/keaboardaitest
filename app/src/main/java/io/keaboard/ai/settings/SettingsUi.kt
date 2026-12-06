@@ -7,7 +7,10 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.os.Build
 import android.view.Gravity
+import android.view.View
+import android.view.WindowInsets
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.Switch
@@ -63,6 +66,30 @@ object SettingsUi {
 
     fun dp(context: Context, value: Int): Int =
         (value * context.resources.displayMetrics.density).toInt()
+
+    /** Оставляет место под системную навигацию, чтобы низ экранов не обрезался. */
+    fun applyNavigationInsets(context: Context, view: View) {
+        val baseBottom = view.paddingBottom
+        view.setOnApplyWindowInsetsListener { target, insets ->
+            val navBottom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                insets.getInsets(WindowInsets.Type.navigationBars()).bottom
+            } else {
+                @Suppress("DEPRECATION")
+                insets.systemWindowInsetBottom
+            }
+            val wanted = baseBottom + navBottom
+            if (target.paddingBottom != wanted) {
+                target.setPadding(
+                    target.paddingLeft,
+                    target.paddingTop,
+                    target.paddingRight,
+                    wanted,
+                )
+                target.requestLayout()
+            }
+            insets
+        }
+    }
 
     fun cardBackground(context: Context, colors: UiColors): GradientDrawable =
         GradientDrawable().apply {

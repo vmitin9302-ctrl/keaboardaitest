@@ -68,12 +68,12 @@ class SettingsHomeActivity : Activity() {
         addPopularRow(
             popular,
             popularCard("Цифровой ряд", "Над буквами", "number_row", false),
-            popularCard("Панель редактора", "Выделение и курсор", "editor_enabled", true),
+            popularCard("Редактор", "Выделение и курсор", "editor_enabled", true),
         )
         addPopularRow(
             popular,
-            popularCard("Превью символов", "Буква над клавишей", "key_preview", true),
-            popularCard("Автокапитализация", "Заглавная после точки", "autocap", true),
+            popularCard("Превью", "Буква над клавишей", "key_preview", true),
+            popularCard("Заглавные", "После точки", "autocap", true),
         )
         content.addView(popular)
 
@@ -85,13 +85,13 @@ class SettingsHomeActivity : Activity() {
         addSection(sections, R.drawable.ic_kb_palette, "Темы", "10 премиум-тем и фон") {
             startActivity(Intent(this, ThemeGalleryActivity::class.java))
         }
-        addSection(sections, R.drawable.ic_kb_edit, "Внешний вид", "Высота, стиль клавиш, фото") {
+        addSection(sections, R.drawable.ic_kb_palette, "Внешний вид", "Высота, стиль клавиш, фото") {
             openAdvanced(1)
         }
         addSection(sections, R.drawable.ic_kb_mic, "Звук и вибрация", "Отклик и звук клавиш") {
             openDetail("sound")
         }
-        addSection(sections, R.drawable.ic_kb_edit, "Клавиши", "Курсор, превью, цифры") {
+        addSection(sections, R.drawable.ic_kb_shift, "Клавиши", "Курсор, превью, цифры") {
             openDetail("keys")
         }
         addSection(sections, R.drawable.ic_kb_edit, "Ввод текста", "Автокоррекция и свайп") {
@@ -125,6 +125,7 @@ class SettingsHomeActivity : Activity() {
             },
         )
 
+        SettingsUi.applyNavigationInsets(this, root)
         setContentView(root)
     }
 

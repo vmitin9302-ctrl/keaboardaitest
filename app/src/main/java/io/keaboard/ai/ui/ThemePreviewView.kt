@@ -31,6 +31,7 @@ class ThemePreviewView(context: Context) : View(context) {
     private var radiusDp = 8
     private var opacity = 1f
     private var dim = 0f
+    private var maxWidth = MAX_WIDTH
 
     init {
         dimPaint.color = Color.BLACK
@@ -40,6 +41,7 @@ class ThemePreviewView(context: Context) : View(context) {
     /** Перечитывает настройки и текущую тему; вызывать после изменения в UI. */
     fun refresh() {
         val prefs = context.getSharedPreferences("keaboard_settings", Context.MODE_PRIVATE)
+        maxWidth = MAX_WIDTH
         theme = ThemeResolver.resolve(context, prefs.getString(Themes.PREF_THEME, Themes.AUTO))
         keyStyle = ThemeResolver.keyStyle(context, theme)
         radiusDp = ThemeResolver.keyRadiusDp(context)
@@ -55,8 +57,9 @@ class ThemePreviewView(context: Context) : View(context) {
     }
 
     /** Показывает конкретную тему с её собственными стилем и затемнением (для галереи). */
-    fun showTheme(theme: KeyTheme) {
+    fun showTheme(theme: KeyTheme, maxWidth: Int = 540) {
         this.theme = theme
+        this.maxWidth = maxWidth.coerceIn(240, MAX_WIDTH)
         keyStyle = theme.keyStyle
         radiusDp = 8
         opacity = 1f
@@ -183,7 +186,7 @@ class ThemePreviewView(context: Context) : View(context) {
         BitmapFactory.decodeResource(resources, resourceId, bounds)
         val options = BitmapFactory.Options().apply {
             inPreferredConfig = Bitmap.Config.RGB_565
-            inSampleSize = sampleSize(bounds.outWidth)
+            inSampleSize = sampleSize(bounds.outWidth, maxWidth)
         }
         return BitmapFactory.decodeResource(resources, resourceId, options)
     }
@@ -196,15 +199,15 @@ class ThemePreviewView(context: Context) : View(context) {
         BitmapFactory.decodeFile(path, bounds)
         val options = BitmapFactory.Options().apply {
             inPreferredConfig = Bitmap.Config.RGB_565
-            inSampleSize = sampleSize(bounds.outWidth)
+            inSampleSize = sampleSize(bounds.outWidth, maxWidth)
         }
         return BitmapFactory.decodeFile(path, options)
     }
 
-    private fun sampleSize(width: Int): Int {
+    private fun sampleSize(width: Int, limit: Int): Int {
         var sample = 1
         if (width <= 0) return sample
-        while (width / sample > MAX_WIDTH) sample *= 2
+        while (width / sample > limit) sample *= 2
         return sample
     }
 

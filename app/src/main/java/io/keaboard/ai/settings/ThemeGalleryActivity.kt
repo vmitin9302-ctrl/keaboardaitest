@@ -37,9 +37,7 @@ class ThemeGalleryActivity : Activity() {
         scroll.addView(content)
         root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        content.addView(SettingsUi.title(this, "Темы", colors))
         content.addView(SettingsUi.caption(this, "10 премиум-тем с фонами и 4 классические палитры", colors))
-
         content.addView(
             SettingsUi.button(this, "Фото на фон / своё фото или GIF", colors) {
                 startActivity(Intent(this, SettingsActivity::class.java).putExtra(SettingsActivity.EXTRA_TAB, 1))
@@ -91,6 +89,7 @@ class ThemeGalleryActivity : Activity() {
         }
 
         setContentView(root)
+        SettingsUi.applyNavigationInsets(this, root)
         refreshChecks()
     }
 
@@ -120,7 +119,7 @@ class ThemeGalleryActivity : Activity() {
     private fun themeCard(theme: io.keaboard.ai.ui.KeyTheme): View {
         val card = SettingsUi.card(this, colors)
         val preview = ThemePreviewView(this)
-        preview.showTheme(theme)
+        preview.showTheme(theme, maxWidth = 480)
         card.addView(preview, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(92)))
 
         val row = LinearLayout(this)

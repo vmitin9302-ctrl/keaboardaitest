@@ -110,6 +110,7 @@ class SettingsDetailActivity : Activity() {
                 topMargin = dp(8)
             },
         )
+        SettingsUi.applyNavigationInsets(this, root)
         setContentView(root)
     }
 

@@ -12,6 +12,9 @@ val keystoreProperties = Properties().apply {
     }
 }
 
+// Локальный UI-прогон на x86_64-эмуляторе: ABI меняется только для этой сборки.
+val uiTest = providers.gradleProperty("uiTest").orNull == "true"
+
 android {
     namespace = "io.keaboard.ai"
     compileSdk = 35
@@ -21,12 +24,12 @@ android {
         applicationId = "io.keaboard.ai"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.7.2"
+        versionCode = 10
+        versionName = "1.7.3"
 
         ndk {
             // Локальная модель: только arm64 (все актуальные телефоны), сборка вдвое быстрее.
-            abiFilters += "arm64-v8a"
+            abiFilters += if (uiTest) "x86_64" else "arm64-v8a"
         }
 
         externalNativeBuild {

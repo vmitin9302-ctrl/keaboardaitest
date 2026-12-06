@@ -12,16 +12,27 @@ interface TokenSink {
 object LlamaBridge {
 
     @Volatile
-    private var loaded = false
+    private var available = false
 
+    /**
+     * Проверяем не только загрузку .so, но и наличие JNI-символа.
+     * На неподдерживаемой ABI библиотека может загрузиться, но вызов упадёт.
+     */
     fun isAvailable(): Boolean {
-        if (loaded) return true
-        return try {
-            System.loadLibrary("keaboardllm")
-            loaded = true
-            true
-        } catch (e: Throwable) {
-            false
+        if (available) return true
+        return synchronized(this) {
+            if (available) {
+                true
+            } else {
+                try {
+                    System.loadLibrary("keaboardllm")
+                    nativeCancel()
+                    available = true
+                    true
+                } catch (e: Throwable) {
+                    false
+                }
+            }
         }
     }
 

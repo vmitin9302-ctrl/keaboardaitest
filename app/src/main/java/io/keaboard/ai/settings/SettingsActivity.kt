@@ -202,6 +202,7 @@ class SettingsActivity : Activity() {
         buildModelCards()
         buildCustomModelCard()
 
+        SettingsUi.applyNavigationInsets(this, root)
         setContentView(root)
     }
 

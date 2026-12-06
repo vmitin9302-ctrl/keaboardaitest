@@ -104,12 +104,12 @@ class LocalEngine(context: Context) {
 
     fun cancel() {
         generation.incrementAndGet()
-        LlamaBridge.nativeCancel()
+        if (LlamaBridge.isAvailable()) LlamaBridge.nativeCancel()
     }
 
     fun unload() {
         generation.incrementAndGet()
-        LlamaBridge.nativeCancel()
+        if (LlamaBridge.isAvailable()) LlamaBridge.nativeCancel()
         executor.execute {
             releaseNow()
         }
@@ -145,7 +145,11 @@ class LocalEngine(context: Context) {
         }
         if (!file.isFile) return
 
-        handle = LlamaBridge.nativeLoad(file.absolutePath, threads, contextSize)
+        handle = try {
+            LlamaBridge.nativeLoad(file.absolutePath, threads, contextSize)
+        } catch (e: Throwable) {
+            0L
+        }
         if (handle != 0L) {
             loadedPath = file.absolutePath
             loadedContextSize = contextSize
