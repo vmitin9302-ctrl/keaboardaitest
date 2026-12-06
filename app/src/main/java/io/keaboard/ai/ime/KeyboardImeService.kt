@@ -165,6 +165,13 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         currentInputConnection?.finishComposingText()
         composingWord = ""
         composingActive = false
+        if (settingsPrefs.getBoolean(PREF_REMEMBER_LANGUAGE, true)) {
+            val savedRussian = settingsPrefs.getBoolean(PREF_LAST_RUSSIAN, true)
+            if (savedRussian != russian) {
+                russian = savedRussian
+                keyboardView?.setLanguage(savedRussian)
+            }
+        }
         sensitiveInput = isSensitiveInput(info)
         val theme = ThemeResolver.resolve(
             this,

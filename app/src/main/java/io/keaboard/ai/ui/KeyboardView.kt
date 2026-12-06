@@ -172,6 +172,16 @@ class KeyboardView(
         rebuild()
     }
 
+    /** Сменить язык без пересоздания IME: экран «Языки» в настройках. */
+    fun setLanguage(russian: Boolean) {
+        if (this.russian == russian) return
+        this.russian = russian
+        symbolsPage = false
+        shifted = false
+        capsLock = false
+        rebuild()
+    }
+
     /** Тип поля: для number/phone рисуем компактную цифровую сетку. */
     fun setInputType(inputType: Int) {
         val inputClass = inputType and EditorInfo.TYPE_MASK_CLASS
@@ -262,6 +272,7 @@ class KeyboardView(
 
         suggestionRow.orientation = HORIZONTAL
         suggestionRow.gravity = Gravity.CENTER_VERTICAL
+        suggestionRow.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         bar.addView(suggestionRow, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         renderSuggestions()
 
@@ -307,6 +318,7 @@ class KeyboardView(
         view.contentDescription = description
         view.isClickable = true
         view.isFocusable = false
+        view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         view.setOnClickListener { onClick() }
         return view
     }
@@ -368,6 +380,8 @@ class KeyboardView(
             chip.isSingleLine = true
             chip.ellipsize = TextUtils.TruncateAt.END
             chip.isClickable = true
+            chip.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            chip.contentDescription = "Подсказка: $word"
             chip.setOnClickListener { listener?.onSuggestionPicked(word) }
             suggestionRow.addView(chip, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         }
@@ -603,6 +617,8 @@ class KeyboardView(
         key.isClickable = true
         key.isFocusable = false
         key.isSoundEffectsEnabled = false
+        key.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        key.contentDescription = label
         key.setTextColor(if (accent) colors.onAccent else colors.text)
         key.background = keyBackground(
             when {
@@ -630,6 +646,7 @@ class KeyboardView(
         view.isClickable = true
         view.isFocusable = false
         view.isSoundEffectsEnabled = false
+        view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         view.background = keyBackground(if (accent) colors.accent else colors.special)
         view.setOnClickListener { onClick() }
         return view
@@ -1405,6 +1422,7 @@ class KeyboardView(
         view.contentDescription = description
         view.isClickable = true
         view.isFocusable = false
+        view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         view.setOnClickListener { onClick() }
         return view
     }

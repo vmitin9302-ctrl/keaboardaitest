@@ -82,6 +82,9 @@ class SettingsHomeActivity : Activity() {
         addSection(sections, R.drawable.ic_kb_clipboard, "Клавиатура", "Раскладка, буфер, голос") {
             openAdvanced(0)
         }
+        addSection(sections, R.drawable.ic_kb_globe, "Языки", "Русский и English") {
+            startActivity(Intent(this, LanguagesActivity::class.java))
+        }
         addSection(sections, R.drawable.ic_kb_palette, "Темы", "10 премиум-тем и фон") {
             startActivity(Intent(this, ThemeGalleryActivity::class.java))
         }

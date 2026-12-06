@@ -47,6 +47,11 @@
             android:label="@string/settings_title" />
 
         <activity
+            android:name=".settings.LanguagesActivity"
+            android:exported="false"
+            android:label="Языки" />
+
+        <activity
             android:name=".settings.ThemeGalleryActivity"
             android:exported="false"
             android:label="Темы" />
