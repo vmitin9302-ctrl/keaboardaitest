@@ -13,6 +13,7 @@ import android.os.Build
 import android.util.TypedValue
 import android.view.ContextThemeWrapper
 import android.view.View
+import android.view.WindowInsets
 import android.widget.FrameLayout
 import android.widget.ImageView
 import io.keaboard.ai.R
@@ -64,6 +65,37 @@ class KeyboardRootLayout(
             palette?.trailColor ?: Color.WHITE,
         )
         liveBackground.visibility = if (effect == LiveEffect.NONE) View.GONE else View.VISIBLE
+
+        // Android 15 рисует IME edge-to-edge: нижняя навигационная панель может
+        // перекрыть ряд клавиш. Оставляем под неё место, если она реально видна.
+        setOnApplyWindowInsetsListener { _, insets ->
+            applyBottomInset(insets)
+            insets
+        }
+    }
+
+    override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
+        applyBottomInset(insets)
+        return super.onApplyWindowInsets(insets)
+    }
+
+    private fun applyBottomInset(insets: WindowInsets) {
+        var bottom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            insets.getInsets(WindowInsets.Type.navigationBars()).bottom
+        } else {
+            @Suppress("DEPRECATION")
+            insets.systemWindowInsetBottom
+        }
+        // На Android 15 IME иногда не получает navigationBars(): страхуемся
+        // высотой трёхкнопочной навигации, чтобы нижний ряд не уезжал под неё.
+        if (bottom == 0 && Build.VERSION.SDK_INT >= 35) {
+            val id = resources.getIdentifier("navigation_bar_height", "dimen", "android")
+            if (id != 0) bottom = resources.getDimensionPixelSize(id)
+        }
+        if (bottom != paddingBottom) {
+            setPadding(0, 0, 0, bottom)
+            requestLayout()
+        }
     }
 
     fun setContent(view: View) {
@@ -92,7 +124,7 @@ class KeyboardRootLayout(
         }
         measureChild(child, widthMeasureSpec, heightMeasureSpec)
         val width = resolveSize(child.measuredWidth, widthMeasureSpec)
-        val height = child.measuredHeight
+        val height = child.measuredHeight + paddingTop + paddingBottom
         setMeasuredDimension(width, height)
 
         for (index in 0 until childCount) {
@@ -113,7 +145,7 @@ class KeyboardRootLayout(
         for (index in 0 until childCount) {
             val view = getChildAt(index)
             if (view === child) {
-                view.layout(0, 0, width, view.measuredHeight)
+                view.layout(0, paddingTop, width, paddingTop + view.measuredHeight)
             } else {
                 view.layout(0, 0, width, height)
             }
