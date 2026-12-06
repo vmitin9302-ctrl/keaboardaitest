@@ -136,6 +136,18 @@ Android-клавиатура (IME) в духе Яндекс.Клавиатуры
   в «Клавиатуре» — карточка «Жесты и фишки»;
 - 8 новых юнит-тестов на AssistantContext и сохранение пробелов (всего 93).
 
+**Этап 10 — домашний экран настроек и галерея тем**
+
+- приложение получило launcher-экран `SettingsHomeActivity`: поиск, «Популярные
+  настройки» и список разделов;
+- отдельные экраны «Звук и вибрация», «Клавиши», «Ввод текста», «Жесты и голос»,
+  «Верхняя панель», «Персонализация»;
+- галерея тем `ThemeGalleryActivity` с карточками-превью 14 тем и своим фото;
+- в верхнюю панель клавиатуры добавлены «Скрыть клавиатуру» и быстрый переход
+  в галерею тем;
+- новые переключатели реально влияют на ввод: `space_cursor`, `voice_hold`,
+  `editor_enabled`, `suggestions_enabled`, `learn_input`.
+
 ## Требования
 
 - JDK 17;
@@ -245,7 +257,10 @@ app/src/main/java/io/keaboard/ai/
   llm/local/ModelDownloader.kt   скачивание в filesDir/models
   security/SecretStore.kt        AES-256/GCM поверх AndroidKeyStore
   clipboard/ClipboardStore.kt    история копирований
-  settings/SettingsActivity.kt   настройки
+  settings/SettingsActivity.kt   настройки (4 вкладки)
+  settings/SettingsHomeActivity.kt главный экран: поиск и разделы
+  settings/SettingsDetailActivity.kt звук, клавиши, ввод, жесты, панель
+  settings/ThemeGalleryActivity.kt галерея тем с превью
   settings/AboutActivity.kt      версия и лицензии
 app/src/main/assets/dict/        словари ru.txt, en.txt + NOTICE
 app/src/main/assets/ai_roles.json 10 готовых AI-ролей

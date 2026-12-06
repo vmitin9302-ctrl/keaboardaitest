@@ -78,6 +78,8 @@ class KeyboardView(
         fun onAssistantStop()
         fun onAssistantRole(title: String, instruction: String)
         fun onEditorCommand(command: String, shift: Boolean)
+        fun onHideKeyboard()
+        fun onOpenThemeGallery()
     }
 
     var listener: Listener? = null
@@ -251,10 +253,14 @@ class KeyboardView(
         val tools = LinearLayout(ui)
         tools.orientation = HORIZONTAL
         tools.gravity = Gravity.CENTER_VERTICAL
+        tools.addView(iconChip(R.drawable.ic_kb_hide, "Скрыть клавиатуру") { listener?.onHideKeyboard() }, chipParams())
         tools.addView(iconChip(R.drawable.ic_kb_clipboard, "Буфер обмена") { showClipboardPanel() }, chipParams())
         tools.addView(iconChip(R.drawable.ic_kb_emoji, "Эмодзи") { showEmojiPanel() }, chipParams())
-        tools.addView(iconChip(R.drawable.ic_kb_edit, "Редактирование текста") { showEditorPanel() }, chipParams())
+        if (prefs.getBoolean(ThemeResolver.PREF_EDITOR_ENABLED, true)) {
+            tools.addView(iconChip(R.drawable.ic_kb_edit, "Редактирование текста") { showEditorPanel() }, chipParams())
+        }
         tools.addView(iconChip(R.drawable.ic_kb_sparkles, "Помощник") { listener?.onOpenAssistant() }, chipParams())
+        tools.addView(iconChip(R.drawable.ic_kb_palette, "Темы") { listener?.onOpenThemeGallery() }, chipParams())
         bar.addView(tools, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
         topBarTools = tools
 
@@ -889,6 +895,7 @@ class KeyboardView(
                     downX = event.rawX
                     cancelPendingLongPress()
                     longPressRunnable = Runnable {
+                        if (!prefs.getBoolean("voice_hold", true)) return@Runnable
                         spaceConsumedByVoice = true
                         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                         showHint("Говорите…")
@@ -907,12 +914,14 @@ class KeyboardView(
                             spaceConsumedByVoice = false
                         }
                         moved = true
-                        val steps = (abs(delta) / dp(CURSOR_STEP_DP)).toInt()
-                        if (steps != lastSteps) {
-                            repeat(abs(steps - lastSteps)) {
-                                listener?.onMoveCursor(if (delta > 0) 1 else -1)
+                        if (prefs.getBoolean("space_cursor", true)) {
+                            val steps = (abs(delta) / dp(CURSOR_STEP_DP)).toInt()
+                            if (steps != lastSteps) {
+                                repeat(abs(steps - lastSteps)) {
+                                    listener?.onMoveCursor(if (delta > 0) 1 else -1)
+                                }
+                                lastSteps = steps
                             }
-                            lastSteps = steps
                         }
                     }
                     true

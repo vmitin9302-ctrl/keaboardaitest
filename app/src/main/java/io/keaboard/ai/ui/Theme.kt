@@ -311,6 +311,7 @@ object ThemeResolver {
     const val PREF_KEY_RADIUS = "key_radius_dp"
     const val PREF_KEY_OPACITY = "key_opacity_pct"
     const val PREF_KEY_EFFECTS = "key_effects"
+    const val PREF_EDITOR_ENABLED = "editor_enabled"
     const val PREF_BG_DIM = "bg_dim_pct"
     const val PREF_LIVE_EFFECT = "live_effect_override"
     const val PREF_CUSTOM_BG = "custom_bg_path"
@@ -440,6 +441,7 @@ object ThemeResolver {
             p.getInt(PREF_KEY_RADIUS, 8),
             p.getInt(PREF_KEY_OPACITY, -1),
             p.getBoolean(PREF_KEY_EFFECTS, true),
+            p.getBoolean(PREF_EDITOR_ENABLED, true),
             p.getInt(PREF_BG_DIM, -1),
             p.getString(PREF_LIVE_EFFECT, "auto"),
             p.getBoolean(PREF_CUSTOM_DARK_TEXT, false),

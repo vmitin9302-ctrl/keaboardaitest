@@ -172,6 +172,8 @@ class SettingsActivity : Activity() {
             tab
         }
         selectTab(0)
+        val requestedTab = intent.getIntExtra(EXTRA_TAB, -1)
+        if (requestedTab in 0..3) selectTab(requestedTab)
 
         activeContainer = contents[0]
         buildKeyboardCard()
@@ -1520,8 +1522,9 @@ class SettingsActivity : Activity() {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
-    private companion object {
-        const val REQUEST_MIC = 1001
+    companion object {
+        const val EXTRA_TAB = "tab"
+        private const val REQUEST_MIC = 1001
         const val REQUEST_GGUF = 1002
         const val REQUEST_PHOTO = 1003
         const val MAX_BG_WIDTH = 1080

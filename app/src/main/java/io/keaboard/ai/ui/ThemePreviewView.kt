@@ -54,6 +54,21 @@ class ThemePreviewView(context: Context) : View(context) {
         invalidate()
     }
 
+    /** Показывает конкретную тему с её собственными стилем и затемнением (для галереи). */
+    fun showTheme(theme: KeyTheme) {
+        this.theme = theme
+        keyStyle = theme.keyStyle
+        radiusDp = 8
+        opacity = 1f
+        dim = theme.overlayDimAlpha
+        background = when {
+            theme.bgResId != 0 -> decodeResource(theme.bgResId)
+            !theme.customBackgroundPath.isNullOrBlank() -> decodeFile(theme.customBackgroundPath)
+            else -> null
+        }
+        invalidate()
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()

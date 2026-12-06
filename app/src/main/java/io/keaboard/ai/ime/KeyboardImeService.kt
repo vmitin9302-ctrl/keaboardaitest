@@ -40,6 +40,7 @@ import io.keaboard.ai.llm.local.LocalModel
 import io.keaboard.ai.llm.local.ModelCatalog
 import io.keaboard.ai.llm.local.ModelDownloader
 import io.keaboard.ai.settings.SettingsActivity
+import io.keaboard.ai.settings.ThemeGalleryActivity
 import io.keaboard.ai.ui.AssistantMode
 import io.keaboard.ai.ui.KeyboardRootLayout
 import io.keaboard.ai.ui.KeyboardView
@@ -318,7 +319,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     override fun onEnter() {
         val connection = currentInputConnection ?: return
         val current = currentWordBefore(connection)
-        if (current.isNotEmpty() && !sensitiveInput) personal.recordWord(current)
+        if (current.isNotEmpty() && learnEnabled()) personal.recordWord(current)
         if (!sendDefaultEditorAction(true)) {
             connection.commitText("\n", 1)
         }
@@ -338,7 +339,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
                 connection.commitText("$word ", 1)
                 swipeWord = null
                 swipeAlternatives = emptyList()
-                if (!sensitiveInput) personal.recordWord(word)
+                if (learnEnabled()) personal.recordWord(word)
                 return
             }
         }
@@ -350,7 +351,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
             connection.deleteSurroundingText(current.length, 0)
         }
         connection.commitText(word, 1)
-        if (!sensitiveInput) personal.recordWord(word)
+        if (learnEnabled()) personal.recordWord(word)
         updateSuggestions()
     }
 
@@ -371,7 +372,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         val matches = SwipeMatcher.topMatches(sequence, lexicon, SWIPE_ALTERNATIVES)
         val word = matches.firstOrNull() ?: return
         currentInputConnection?.commitText("$word ", 1)
-        if (!sensitiveInput) personal.recordWord(word)
+        if (learnEnabled()) personal.recordWord(word)
         swipeWord = word
         swipeAlternatives = matches
         keyboardView?.setSuggestions(matches)
@@ -663,6 +664,16 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         connection.sendKeyEvent(KeyEvent(0L, 0L, KeyEvent.ACTION_UP, keyCode, 0, meta))
     }
 
+    override fun onHideKeyboard() {
+        requestHideSelf(0)
+    }
+
+    override fun onOpenThemeGallery() {
+        val intent = Intent(this, ThemeGalleryActivity::class.java)
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(intent)
+    }
+
     /** Источник: выделение → сырой текст до курсора → первый непустой буфер. */
     private fun captureSource(): AssistantContext {
         val connection = currentInputConnection
@@ -680,7 +691,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
 
     private fun updateSuggestions() {
         val view = keyboardView ?: return
-        if (sensitiveInput) {
+        if (!settingsPrefs.getBoolean(PREF_SUGGESTIONS, true) || sensitiveInput) {
             view.setSuggestions(emptyList())
             return
         }
@@ -729,7 +740,7 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         val current = before.takeLastWhile { isWordChar(it) }
         val previous = before.dropLastWhile { isWordChar(it) }.trimEnd().takeLastWhile { isWordChar(it) }
 
-        if (current.isNotEmpty() && !sensitiveInput) {
+        if (current.isNotEmpty() && learnEnabled()) {
             val fixed = if (autocorrectEnabled()) corrector()?.correct(current, personal) else null
             if (fixed != null && !fixed.equals(current, ignoreCase = true)) {
                 connection.deleteSurroundingText(current.length, 0)
@@ -752,6 +763,8 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
     }
 
     private fun autocorrectEnabled(): Boolean = settingsPrefs.getBoolean(PREF_AUTOCORRECT, true)
+
+    private fun learnEnabled(): Boolean = !sensitiveInput && settingsPrefs.getBoolean(PREF_LEARN_INPUT, true)
 
     private fun autocapEnabled(): Boolean = settingsPrefs.getBoolean(PREF_AUTOCAP, true)
 
@@ -876,6 +889,8 @@ class KeyboardImeService : InputMethodService(), KeyboardView.Listener {
         const val SWIPE_ALTERNATIVES = 3
         const val UNDO_WINDOW_MS = 4000L
         const val PREF_AUTOCORRECT = "autocorrect"
+        const val PREF_LEARN_INPUT = "learn_input"
+        const val PREF_SUGGESTIONS = "suggestions_enabled"
         const val PREF_AUTOCAP = "autocap"
         const val PREF_DOUBLE_SPACE = "double_space_period"
         const val PREF_CLIPBOARD_ENABLED = "clipboard_enabled"
